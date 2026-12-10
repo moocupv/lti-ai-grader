@@ -34,6 +34,7 @@ CONFIG = {
     "provider": "google",               # Options: "google" o "openai"
     "api_url": None,                    # Optional for OpenAI compatible APIs (ej. Azure o Proxies). If None, uses the openai url.
 	  "model_name": "gemini-2.5-flash-lite",
+     "api_timeout": 285,   # segundos; por debajo del fastcgi_read_timeout de nginx (300),  
     "grade_identifier": "FINAL_GRADE", # What parser is going to look for from the llm to get the grade (ej: FINAL_GRADE: 12/15), include its generation in prompt 
     # ✅ LTI secrets (to be included in Moodle or  Open EdX configuration -LTI Passport-)  
     "lti_consumer_secrets": {
