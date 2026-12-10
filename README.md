@@ -269,6 +269,42 @@ With `saveToLms: true` in the corrector's HTML, every AI correction (student ans
 
 See [`openedx/README.md`](openedx/README.md) for the architecture, setup, configuration and troubleshooting.
 
+## 6.2 Sakai (LTI 1.1/1.2) and returning the answer and the correction with the grade
+
+Sakai works like the other LMS: the activity is launched through `lti-receiver.py` and the grade returns with the
+standard Basic Outcomes `replaceResult`. In addition, the Python side can send the **student's answer and the AI
+correction** in the `<resultData><text>` element of the same request. Sakai reads it and stores it as the **comment
+of the grade** (Gradebook) and as the **feedback of the submission** (when the activity is an LTI assignment).
+This is server to server, so it does not depend on the student's browser and does not touch the Open edX
+JavaScript mechanism of section 6.1.
+
+Set up:
+
+1. In Sakai, create the external tool (LTI 1.1/1.2) with the URL of `lti-receiver.py?file=...`, a consumer **key**
+   and **secret**, and enable sending the grade (*Allow the tool to return a grade*).
+2. In `/var/secure/aigrader.env` add the secret (`LTI_SAKAI_SECRET=...`) and in the evaluator's `CONFIG`:
+
+```python
+"lti_consumer_secrets": {'openedx_key': ..., 'sakai_key': os.getenv("LTI_SAKAI_SECRET","")},
+"LTI_ALLOWED_DOMAINS": "yourlms.com, yoursakai.edu",
+"result_data_consumers": ["sakai_key"],   # consumer keys that receive answer + correction ([] = off)
+"result_data_format": "html",             # "html" (escaped, with <br />) or "text"
+"result_data_max_chars": 20000,           # longer texts are cut with a note (0 = no limit)
+```
+
+The consumer key in Sakai must be the same as the key in `lti_consumer_secrets` and `result_data_consumers`.
+
+Behaviour worth knowing:
+
+* Only the listed consumer keys get the text. For any other key the request is byte for byte what it was before.
+* The grade has priority: if Sakai refuses the request that carries the text (HTTP error or `imsx_codeMajor=failure`),
+  the grade is sent again without it. The monitoring log gets `event=lms_result_data_rejected` (with the cause), and
+  `lms_grade_failed` is reported only if the retry fails too.
+* Each correction **replaces** the previous comment of that grade (a new attempt overwrites the old one).
+* `html` escapes the text, so a student cannot inject markup into the instructor's view. If the comment is shown
+  with the literal `<br />` and `&lt;`, switch to `"result_data_format": "text"`.
+* Open edX does not need this: keep using section 6.1 there.
+
 ---
 
 ## 7. Recommended Deployment from a Local Git Checkout

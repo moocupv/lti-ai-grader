@@ -201,10 +201,7 @@ class ReceiverCleanupTest(unittest.TestCase):
         saved = sys.stdout
         spec = importlib.util.spec_from_file_location("lti_receiver_test", os.path.join(ROOT, "lti-receiver.py"))
         cls.r = importlib.util.module_from_spec(spec)
-        import warnings
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)      # `import cgi`
-            spec.loader.exec_module(cls.r)
+        spec.loader.exec_module(cls.r)
         sys.stdout = saved
 
     def setUp(self):

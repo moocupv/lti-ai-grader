@@ -39,7 +39,17 @@ CONFIG = {
     "lti_consumer_secrets": {
         'openedx_key': os.getenv("LTI_OPENEDX_SECRET",""),
         'moodle_key': os.getenv("LTI_MOODLE_SECRET",""),
+        'sakai_key': os.getenv("LTI_SAKAI_SECRET",""),
     },
+
+    # Optional: send the student's answer and the AI correction to the LMS together with the grade
+    # (LTI 1.1/1.2 <resultData>). Sakai stores it as the comment of the grade / feedback of the submission.
+    # Only the consumer keys listed here receive it; Open edX and Moodle keep getting the score only.
+    "result_data_consumers": ["sakai_key"],        # [] = disabled
+    "result_data_format": "html",                  # "html": escapes < > & and keeps line breaks | "text": as is
+    "result_data_max_chars": 20000,                # longer texts are cut with a visible note (0 = no limit)
+    "result_data_answer_label": "STUDENT ANSWER",
+    "result_data_feedback_label": "AI CORRECTION",
     
     "session_dir": '/var/secure/lti_sessions',
     "send_grade_to_lms": True,

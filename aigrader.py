@@ -6,7 +6,7 @@ import socket
 import sys
 import os
 import time
-import cgitb
+import traceback
 import urllib.request
 import urllib.parse
 import urllib.error
@@ -23,7 +23,8 @@ sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 
 def setup_environment(debug_mode):
     if debug_mode:
-        cgitb.enable()
+        # (cgitb was removed in Python 3.13) Tracebacks go to the web server's error log, never to the browser.
+        sys.excepthook = lambda t, e, tb: sys.stderr.write("".join(traceback.format_exception(t, e, tb)))
     else:
         sys.tracebacklimit = 0
 
@@ -115,31 +116,65 @@ def _outcome_url_problem(url):
     except Exception:
         return "url_invalid", None
 
-def send_grade_to_lti(outcome_url, result_sourcedid, consumer_key, score_normalized, config):
+# Characters that are not allowed in an XML 1.0 document (control characters except tab, LF and CR).
+_XML_INVALID_CHARS = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+
+def split_task_answer(student_input):
+    """The page sends '####TASK ... ####ANSWER ...'. Returns (task, answer); same split as aigrader.js."""
+    marker = "####ANSWER"
+    idx = student_input.find(marker)
+    if idx == -1:
+        return "", student_input.strip()
+    return student_input[:idx].replace("####TASK", "").strip(), student_input[idx + len(marker):].strip()
+
+def build_result_text(student_input, feedback, config):
+    """Text for <resultData><text>: the student's answer and the AI correction. Never raises.
+
+    LTI 1.1 outcomes only define a score; <resultData> is the optional extension that carries text. Sakai
+    stores it as the comment of the grade (Gradebook) / the feedback of the submission (Assignments).
+    result_data_format: "html" (default) escapes < > & and turns line breaks into <br />, safe where the LMS
+    shows the comment as HTML; "text" sends it as it is.  result_data_max_chars cuts it (with a visible note).
+    """
     try:
-        log_debug(f"Iniciando envio de nota LTI a: {outcome_url}", config)
+        _task, answer = split_task_answer(student_input)
+        labels = (config.get("result_data_answer_label", "STUDENT ANSWER"),
+                  config.get("result_data_feedback_label", "AI CORRECTION"))
+        text = f"=== {labels[0]} ===\n{answer}\n\n=== {labels[1]} ===\n{str(feedback).strip()}"
+        text = _XML_INVALID_CHARS.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
+        limit = int(config.get("result_data_max_chars", 20000))
+        if limit > 0 and len(text) > limit:
+            text = text[:limit].rstrip() + "\n[...] (truncated)"
+        if config.get("result_data_format", "html") == "html":
+            text = (text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                    .replace("\n", "<br />\n"))
+        return text
+    except Exception as e:
+        log_event("result_data_build_failed", kind=type(e).__name__, detail=str(e))
+        return None
 
-        is_safe, final_url = is_safe_url(outcome_url, config.get("LTI_ALLOWED_DOMAINS", ""))
-        if not is_safe:
-            log_debug(f"URL rechazada por is_safe_url. Permitidos: {config.get('LTI_ALLOWED_DOMAINS')}", config)
-            reason, domain = _outcome_url_problem(outcome_url)
-            log_event("lms_grade_failed", reason=reason, domain=domain)
-            return False
-
-        secret = config.get("lti_consumer_secrets", {}).get(consumer_key)
-        if not secret:
-            log_debug(f"No hay secret configurado para consumer_key: '{consumer_key}'", config)
-            log_event("lms_grade_failed", reason="no_secret", consumer_key=consumer_key)
-            return False
-
-        xml_body = f"""<?xml version="1.0" encoding="UTF-8"?>
+def _build_replace_result_xml(result_sourcedid, score_normalized, result_text=None):
+    data = ""
+    if result_text:
+        # CDATA keeps any character of the student's text from breaking the XML; "]]>" must be split.
+        data = "<resultData><text><![CDATA[" + result_text.replace("]]>", "]]]]><![CDATA[>") + "]]></text></resultData>"
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
 <imsx_POXEnvelopeRequest xmlns="http://www.imsglobal.org/services/ltiv1p1/xsd/imsoms_v1p0">
   <imsx_POXHeader><imsx_POXRequestHeaderInfo><imsx_version>V1.0</imsx_version>
   <imsx_messageIdentifier>{uuid.uuid4()}</imsx_messageIdentifier></imsx_POXRequestHeaderInfo></imsx_POXHeader>
   <imsx_POXBody><replaceResultRequest><resultRecord>
   <sourcedGUID><sourcedId>{result_sourcedid}</sourcedId></sourcedGUID>
-  <result><resultScore><language>en</language><textString>{float(score_normalized):.4f}</textString></resultScore></result>
+  <result><resultScore><language>en</language><textString>{float(score_normalized):.4f}</textString></resultScore>{data}</result>
   </resultRecord></replaceResultRequest></imsx_POXBody></imsx_POXEnvelopeRequest>"""
+
+def _post_replace_result(final_url, result_sourcedid, consumer_key, secret, score_normalized, result_text, config):
+    """One signed replaceResult POST. Returns (delivered, problem).
+
+    delivered: HTTP 200 (the historical return value of send_grade_to_lti).
+    problem:   None, or the fields for log_event("lms_grade_failed", ...) when something went wrong
+               (including HTTP 200 with imsx_codeMajor=failure). It does not log by itself.
+    """
+    try:
+        xml_body = _build_replace_result_xml(result_sourcedid, score_normalized, result_text)
 
         body_hash = base64.b64encode(hashlib.sha1(xml_body.encode('utf-8')).digest()).decode('utf-8')
         oauth_params = {
@@ -167,21 +202,57 @@ def send_grade_to_lti(outcome_url, result_sourcedid, consumer_key, score_normali
         with urllib.request.urlopen(req, timeout=15) as response:
             res_code = response.getcode()
             res_body = response.read().decode('utf-8', errors='ignore')
-            log_debug(f"Respuesta de Open edX -> Code: {res_code}, Body: {res_body}", config)
+            log_debug(f"Respuesta del LMS -> Code: {res_code}, Body: {res_body}", config)
+            problem = None
             if res_code != 200:
-                log_event("lms_grade_failed", reason="unexpected_status", code=res_code)
+                problem = {"reason": "unexpected_status", "code": res_code}
             elif re.search(r"<imsx_codeMajor>\s*failure", res_body, re.IGNORECASE):
                 # LTI Basic Outcomes: HTTP 200 can still carry "failure". The return value is unchanged.
                 description = re.search(r"<imsx_description>(.*?)</imsx_description>", res_body, re.IGNORECASE | re.DOTALL)
-                log_event("lms_grade_failed", reason="lms_reported_failure",
-                          detail=description.group(1) if description else "")
-            return res_code == 200
+                problem = {"reason": "lms_reported_failure", "detail": description.group(1) if description else ""}
+            return res_code == 200, problem
 
     except urllib.error.HTTPError as e:
         err_body = e.read().decode('utf-8', errors='ignore') if e.fp else ""
-        log_debug(f"HTTPError al conectar con Open edX -> {e.code} {e.reason}: {err_body}", config)
-        log_event("lms_grade_failed", reason="http_error", code=e.code, detail=err_body)
-        return False
+        log_debug(f"HTTPError al conectar con el LMS -> {e.code} {e.reason}: {err_body}", config)
+        return False, {"reason": "http_error", "code": e.code, "detail": err_body}
+    except Exception as e:
+        log_debug(f"Excepcion en send_grade_to_lti -> {type(e).__name__}: {str(e)}", config)
+        return False, {"reason": "exception", "kind": type(e).__name__, "detail": str(e)}
+
+def send_grade_to_lti(outcome_url, result_sourcedid, consumer_key, score_normalized, config, result_text=None):
+    """Sends the grade with LTI 1.1/1.2 Basic Outcomes (replaceResult). Returns True when the LMS answered HTTP 200.
+
+    result_text (optional) travels in <resultData><text>. The grade is the priority: if the LMS refuses the
+    request that carries the text, it is sent again with the score only (event lms_result_data_rejected).
+    """
+    try:
+        log_debug(f"Iniciando envio de nota LTI a: {outcome_url}", config)
+
+        is_safe, final_url = is_safe_url(outcome_url, config.get("LTI_ALLOWED_DOMAINS", ""))
+        if not is_safe:
+            log_debug(f"URL rechazada por is_safe_url. Permitidos: {config.get('LTI_ALLOWED_DOMAINS')}", config)
+            reason, domain = _outcome_url_problem(outcome_url)
+            log_event("lms_grade_failed", reason=reason, domain=domain)
+            return False
+
+        secret = config.get("lti_consumer_secrets", {}).get(consumer_key)
+        if not secret:
+            log_debug(f"No hay secret configurado para consumer_key: '{consumer_key}'", config)
+            log_event("lms_grade_failed", reason="no_secret", consumer_key=consumer_key)
+            return False
+
+        delivered, problem = _post_replace_result(final_url, result_sourcedid, consumer_key, secret,
+                                                  score_normalized, result_text, config)
+        if problem and result_text:
+            cause = {k: v for k, v in problem.items() if k != "reason"}
+            log_event("lms_result_data_rejected", cause=problem["reason"], **cause)
+            delivered, problem = _post_replace_result(final_url, result_sourcedid, consumer_key, secret,
+                                                      score_normalized, None, config)
+        if problem:
+            log_event("lms_grade_failed", **problem)
+        return delivered
+
     except Exception as e:
         log_debug(f"Excepcion en send_grade_to_lti -> {type(e).__name__}: {str(e)}", config)
         log_event("lms_grade_failed", reason="exception", kind=type(e).__name__, detail=str(e))
@@ -331,12 +402,20 @@ def run(config):
                         # Counted with the other grades that did not reach the LMS in the health reports.
                         log_event("lms_grade_failed", reason="no_session")
                 elif config.get("send_grade_to_lms") and lti_params:
+                    consumer_key = lti_params.get('oauth_consumer_key')
+                    # Opt-in per consumer key (e.g. Sakai): Open edX and Moodle keep receiving the score only.
+                    extra = {}
+                    if consumer_key in config.get("result_data_consumers", []):
+                        result_text = build_result_text(student_input, feedback, config)
+                        if result_text:
+                            extra["result_text"] = result_text
                     grade_sent = send_grade_to_lti(
                         lti_params.get('lis_outcome_service_url'),
                         lti_params.get('lis_result_sourcedid'),
-                        lti_params.get('oauth_consumer_key'),
+                        consumer_key,
                         score/maximum if maximum > 0 else 0,
-                        config
+                        config,
+                        **extra
                     )
 
             sys.stdout.write(json.dumps({

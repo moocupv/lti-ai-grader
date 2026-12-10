@@ -3,14 +3,13 @@
 
 #URL example https://yourserver.com/cgi-bin/lti-receiver.py?file=/C1-writing-correction-LTI.html
 
-import cgi
-import cgitb
 import json
 import os
 import sys
 import time
 import random
 import string
+import traceback
 from urllib.parse import parse_qs
 
 # ⚙️ GLOBAL CONFIGURATION
@@ -29,7 +28,8 @@ ALLOWED_ORIGINS = [
 ]
 
 if DEBUG:
-    cgitb.enable()
+    # (cgitb was removed in Python 3.13) Tracebacks go to the web server's error log, never to the browser.
+    sys.excepthook = lambda t, e, tb: sys.stderr.write("".join(traceback.format_exception(t, e, tb)))
 
 def ensure_session_dir():
     """Create directory and clean old files."""
@@ -85,21 +85,26 @@ def save_session(token, lti_params):
     except:
         return False
 
+MAX_POST_BYTES = 1_000_000
+
+def read_post_form():
+    """Fields of an application/x-www-form-urlencoded POST (what an LTI launch sends), like cgi.FieldStorage did."""
+    try:
+        length = min(int(os.environ.get('CONTENT_LENGTH') or 0), MAX_POST_BYTES)
+    except ValueError:
+        length = 0
+    if length <= 0:
+        return {}
+    return parse_qs(sys.stdin.buffer.read(length).decode('utf-8', errors='replace'))
+
 def get_all_params():
-    params = {}
-    if os.environ.get('QUERY_STRING'):
-        get_params = parse_qs(os.environ['QUERY_STRING'])
-        for key, values in get_params.items():
-            params[key] = values[0] if len(values) == 1 else values
+    query = parse_qs(os.environ['QUERY_STRING']) if os.environ.get('QUERY_STRING') else {}
+    fields = dict(query)
     if os.environ.get('REQUEST_METHOD') == 'POST':
-        form = cgi.FieldStorage()
-        for key in form.keys():
-            value = form[key]
-            if isinstance(value, list):
-                params[key] = [item.value for item in value]
-            else:
-                params[key] = value.value
-    return params
+        # Same as cgi.FieldStorage: a key present in both the body and the URL gives a list (body first).
+        for key, values in read_post_form().items():
+            fields[key] = values + query.get(key, [])
+    return {key: values[0] if len(values) == 1 else values for key, values in fields.items()}
 
 def validate_origin():
     referer = os.environ.get('HTTP_REFERER', '')
