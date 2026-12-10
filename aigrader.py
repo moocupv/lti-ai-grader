@@ -17,6 +17,7 @@ import base64
 import uuid
 import io
 from urllib.parse import urlparse
+from xml.sax.saxutils import escape as xml_escape
 
 # Enforce UTF-8 to prevent formatting errors with long rubrics.
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
@@ -127,6 +128,14 @@ def split_task_answer(student_input):
         return "", student_input.strip()
     return student_input[:idx].replace("####TASK", "").strip(), student_input[idx + len(marker):].strip()
 
+def _escape_html(text):
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+def _markdown_to_html(escaped):
+    """**bold** and '# heading' lines of the (already HTML-escaped) correction -> <strong>. Nothing else."""
+    escaped = re.sub(r"(?m)^#{1,6}[ \t]+(.+?)[ \t]*$", lambda m: "**" + m.group(1).replace("**", "") + "**", escaped)
+    return re.sub(r"\*\*(?=\S)(.+?)(?<=\S)\*\*", r"<strong>\1</strong>", escaped)
+
 def build_result_text(student_input, feedback, config):
     """Text for <resultData><text>: the student's answer and the AI correction. Never raises.
 
@@ -134,19 +143,33 @@ def build_result_text(student_input, feedback, config):
     stores it as the comment of the grade (Gradebook) / the feedback of the submission (Assignments).
     result_data_format: "html" (default) escapes < > & and turns line breaks into <br />, safe where the LMS
     shows the comment as HTML; "text" sends it as it is.  result_data_max_chars cuts it (with a visible note).
+    result_data_max_rule (default 20) shortens the separator lines of the correction (runs of ─ - = _ longer than
+    that); 0 leaves them as they are.  In "html" format the correction's **bold** and '# headings' become
+    <strong> (result_data_markdown: False turns that off). The student's answer is never modified.
     """
     try:
+        def clean(value):
+            return _XML_INVALID_CHARS.sub("", str(value).replace("\r\n", "\n").replace("\r", "\n"))
+
         _task, answer = split_task_answer(student_input)
         labels = (config.get("result_data_answer_label", "STUDENT ANSWER"),
                   config.get("result_data_feedback_label", "AI CORRECTION"))
-        text = f"=== {labels[0]} ===\n{answer}\n\n=== {labels[1]} ===\n{str(feedback).strip()}"
-        text = _XML_INVALID_CHARS.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
+        correction = clean(feedback).strip()
+        rule = int(config.get("result_data_max_rule", 20))
+        if rule > 0:
+            # The model draws separators with 40+ characters (e.g. "──────"): too wide for a comment box.
+            correction = re.sub(r"([─━═—=_\-])\1{%d,}" % rule, lambda m: m.group(1) * rule, correction)
+        head = f"=== {labels[0]} ===\n{clean(answer)}\n\n=== {labels[1]} ===\n"
+        text = head + correction
         limit = int(config.get("result_data_max_chars", 20000))
         if limit > 0 and len(text) > limit:
             text = text[:limit].rstrip() + "\n[...] (truncated)"
         if config.get("result_data_format", "html") == "html":
-            text = (text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-                    .replace("\n", "<br />\n"))
+            cut = min(len(head), len(text))           # what comes after it is the model's correction
+            first, second = _escape_html(text[:cut]), _escape_html(text[cut:])
+            if config.get("result_data_markdown", True):
+                second = _markdown_to_html(second)
+            text = (first + second).replace("\n", "<br />\n")
         return text
     except Exception as e:
         log_event("result_data_build_failed", kind=type(e).__name__, detail=str(e))
@@ -155,8 +178,8 @@ def build_result_text(student_input, feedback, config):
 def _build_replace_result_xml(result_sourcedid, score_normalized, result_text=None):
     data = ""
     if result_text:
-        # CDATA keeps any character of the student's text from breaking the XML; "]]>" must be split.
-        data = "<resultData><text><![CDATA[" + result_text.replace("]]>", "]]]]><![CDATA[>") + "]]></text></resultData>"
+        # Plain escaped text (not CDATA): every XML reader returns it, whereas some skip CDATA sections.
+        data = "<resultData><text>" + xml_escape(result_text) + "</text></resultData>"
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <imsx_POXEnvelopeRequest xmlns="http://www.imsglobal.org/services/ltiv1p1/xsd/imsoms_v1p0">
   <imsx_POXHeader><imsx_POXRequestHeaderInfo><imsx_version>V1.0</imsx_version>
@@ -175,6 +198,8 @@ def _post_replace_result(final_url, result_sourcedid, consumer_key, secret, scor
     """
     try:
         xml_body = _build_replace_result_xml(result_sourcedid, score_normalized, result_text)
+        log_debug(f"replaceResult -> resultData={'yes' if result_text else 'no'}, {len(xml_body)} bytes, "
+                  f"sourcedid_has_colons={':::' in str(result_sourcedid)}", config)
 
         body_hash = base64.b64encode(hashlib.sha1(xml_body.encode('utf-8')).digest()).decode('utf-8')
         oauth_params = {

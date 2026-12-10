@@ -164,6 +164,30 @@ class ResultDataTest(unittest.TestCase):
         self.assertNotIn("<script>", text)
         self.assertNotIn("\nT\n", text)                         # the task statement is not included
 
+    def test_markdown_bold_and_headings_of_the_correction_become_html(self):
+        text = self.g.build_result_text("####ANSWER\n**mine** stays", "**1. TITLE**\n## Heading\n• **a** and **b**\n**<b>x</b>** & 2*3*4", {})
+        self.assertIn("**mine** stays", text)                          # the student's answer is never converted
+        self.assertIn("<strong>1. TITLE</strong><br />", text)
+        self.assertIn("<strong>Heading</strong><br />", text)
+        self.assertIn("• <strong>a</strong> and <strong>b</strong>", text)
+        self.assertIn("<strong>&lt;b&gt;x&lt;/b&gt;</strong> &amp; 2*3*4", text)   # content still escaped; lone * untouched
+
+    def test_unbalanced_markdown_is_left_alone_and_can_be_switched_off(self):
+        self.assertIn("**open and ** not bold", self.g.build_result_text("x", "**open and ** not bold", {}))
+        text = self.g.build_result_text("x", "**1. TITLE**", {"result_data_markdown": False})
+        self.assertIn("**1. TITLE**", text)
+        self.assertNotIn("<strong>", text)
+
+    def test_text_format_keeps_markdown_untouched(self):
+        self.assertIn("**1. TITLE**", self.g.build_result_text("x", "**1. TITLE**", {"result_data_format": "text"}))
+
+    def test_truncation_never_leaves_an_open_tag(self):
+        for limit in (20, 45, 60, 75):
+            with self.subTest(limit=limit):
+                text = self.g.build_result_text("answer " * 3, "**bold one** and **bold two** end",
+                                                {"result_data_max_chars": limit})
+                self.assertEqual(text.count("<strong>"), text.count("</strong>"))
+
     def test_text_format_is_sent_as_it_is(self):
         text = self.g.build_result_text("####ANSWER\na < b\nc", "ok", {"result_data_format": "text"})
         self.assertIn("a < b\nc", text)
@@ -180,6 +204,23 @@ class ResultDataTest(unittest.TestCase):
         self.assertIn("abcd", text)
         ok, sent = self.send(lambda r, n: FakeResponse(), result_text=text)
         self.assertEqual(parse(sent[0])[1], text)              # the XML still parses
+
+    def test_long_separator_lines_of_the_correction_are_shortened(self):
+        long_rule = "─" * 42
+        text = self.g.build_result_text("a\n" + "-" * 50 + "\nb", f"{long_rule}\nTITLE\n{long_rule}\n---\n" + "=" * 20,
+                                        {"result_data_format": "text"})
+        self.assertEqual(text.count("─" * 20), 2)
+        self.assertNotIn("─" * 21, text)
+        self.assertIn("\n---\n", text)                        # short markdown rules are left alone
+        self.assertIn("=" * 20, text)                            # exactly 20 is not longer than the limit
+        self.assertIn("-" * 50, text)                            # the student's answer is never touched
+
+    def test_separator_shortening_can_be_disabled_or_changed(self):
+        rule = "─" * 42
+        self.assertIn(rule, self.g.build_result_text("x", rule, {"result_data_format": "text", "result_data_max_rule": 0}))
+        short = self.g.build_result_text("x", rule, {"result_data_format": "text", "result_data_max_rule": 10})
+        self.assertIn("─" * 10, short)
+        self.assertNotIn("─" * 11, short)
 
     def test_long_text_is_truncated_with_a_note(self):
         text = self.g.build_result_text("x" * 500, "y", {"result_data_max_chars": 100, "result_data_format": "text"})

@@ -290,6 +290,8 @@ Set up:
 "result_data_consumers": ["sakai_key"],   # consumer keys that receive answer + correction ([] = off)
 "result_data_format": "html",             # "html" (escaped, with <br />) or "text"
 "result_data_max_chars": 20000,           # longer texts are cut with a note (0 = no limit)
+"result_data_max_rule": 20,               # separator lines of the correction (─────) are cut to this length (0 = off)
+"result_data_markdown": True,             # "html" format: **bold** and "# headings" of the correction become <strong>
 ```
 
 The consumer key in Sakai must be the same as the key in `lti_consumer_secrets` and `result_data_consumers`.
