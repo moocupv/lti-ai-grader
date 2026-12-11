@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Task configurator</title>
+<title>Evaluation configurator</title>
 <style>
   body { font-family: Arial, sans-serif; margin: 0; padding: 20px; background: #f5f5f5; color: #202124; }
   .wrap { max-width: 980px; margin: 0 auto; background: #fff; padding: 24px 28px; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,.1); }
@@ -46,7 +46,7 @@
       </div>
       <div>
         <label for="name"><span data-i18n="nameLabel"></span> <span class="hint" data-i18n="nameHint"></span></label>
-        <input type="text" id="name" maxlength="64" placeholder="examen-b2" autocomplete="off">
+        <input type="text" id="name" maxlength="64" placeholder="ejemplo-redaccion" autocomplete="off">
         <label for="enunciado"><span data-i18n="statementLabel"></span> <span class="hint" data-i18n="statementHint"></span></label>
         <textarea id="enunciado" maxlength="20000"></textarea>
         <label for="rubrica"><span data-i18n="rubricLabel"></span> <span class="hint" data-i18n="rubricHint"></span></label>
@@ -79,22 +79,24 @@
   // Languages: Spanish, English, Valencian. The first visit follows the browser; the choice is remembered.
   const T = {
     es: {
-      language: 'Idioma', title: 'Configurador de tareas', course: 'Curso: ', listTitle: 'Tareas de este curso', newTask: '+ Nueva tarea',
-      nameLabel: 'Nombre de la tarea', nameHint: '(letras, números, guion y punto; sin espacios)',
+      language: 'Idioma', title: 'Configurador de evaluaciones', course: 'Curso: ', listTitle: 'Evaluaciones de este curso', newTask: '+ Nueva evaluación',
+      nameLabel: 'Nombre de la evaluación', nameHint: '(solo para identificarla aquí: letras, números, guion y punto; sin espacios)',
       statementLabel: 'Enunciado', statementHint: '(lo verá el alumno)',
       rubricLabel: 'Rúbrica', rubricHint: '(solo la usa el corrector; el alumno no la ve)',
       save: 'Guardar', delete: 'Borrar',
-      lineIntro: 'En la actividad de Sakai, en <em>Parámetros personalizados</em>, escribe esta línea:', copy: 'Copiar',
-      usageTitle: 'Actividades que usan esta tarea', usageHint: 'Solo aparecen las actividades que ya han sido abiertas por alguien.',
+      lineIntro: 'Opcional: para fijar esta evaluación directamente en el enlace de una actividad de Sakai, escribe en <em>Parámetros personalizados</em> esta línea (si no, asígnala en la tabla de abajo):', copy: 'Copiar',
+      usageTitle: 'Actividades que usan esta evaluación', usageHint: 'Solo aparecen las actividades que ya han sido abiertas por alguien.',
       untitled: '(sin título)', accesses: 'accesos de alumnos', last: 'último', activity: 'actividad', activities: 'actividades',
-      nameRequired: 'Escribe un nombre para la tarea.', saved: 'Guardada. Los alumnos que abran la actividad a partir de ahora verán este enunciado.',
-      deleted: 'Tarea borrada.', copied: 'Copiado.',
-      confirmRename: (a) => 'Vas a guardar una tarea con otro nombre. La anterior ("' + a + '") se mantiene. ¿Continuar?',
-      confirmDelete: (n) => '¿Borrar la tarea "' + n + '"? Las actividades que la usan dejarán de poder corregir.',
-      duplicate: 'Duplicar', duplicated: 'Duplicada. Cambia el nombre y guarda para crear una tarea independiente con el mismo enunciado y la misma rúbrica.',
-      activitiesTitle: 'Actividades de este curso', activitiesHint: 'Aparecen las actividades (tareas, menú, contenidos...) que ya han sido abiertas por alguien. Elige qué tarea usa cada una; varias actividades pueden usar la misma.',
-      colTitle: 'Actividad', colLast: 'Último acceso', colAccesses: 'Accesos de alumnos', colTask: 'Tarea asignada', noneOption: '— sin asignar —',
+      nameRequired: 'Escribe un nombre para la evaluación.', saved: 'Guardada. Los alumnos que abran la actividad a partir de ahora verán este enunciado. Recuerda asignarla a una actividad en la tabla de abajo.',
+      deleted: 'Evaluación borrada.', copied: 'Copiado.',
+      confirmRename: (a) => 'Vas a guardar una evaluación con otro nombre. La anterior ("' + a + '") se mantiene. ¿Continuar?',
+      confirmDelete: (n) => '¿Borrar la evaluación "' + n + '"? Las actividades que la usan dejarán de poder corregir.',
+      duplicate: 'Duplicar', duplicated: 'Duplicada. Cambia el nombre y guarda para crear una evaluación independiente con el mismo enunciado y la misma rúbrica.',
+      activitiesTitle: 'Actividades de este curso', activitiesHint: 'Aparecen las actividades de Sakai (tareas, menú, contenidos...) que ya han sido abiertas por alguien. Elige qué evaluación usa cada una; varias actividades pueden usar la misma.',
+      colTitle: 'Actividad', colLast: 'Último acceso', colAccesses: 'Accesos de alumnos', colTask: 'Evaluación asignada', noneOption: '— sin asignar —',
       viaParam: 'indicada en el enlace (tarea=', assigned: 'Asignada.', unassigned: 'Asignación quitada.',
+      exampleName: 'ejemplo-redaccion', exampleStatement: 'Redacta un texto de entre 150 y 200 palabras en el que describas una experiencia reciente de aprendizaje (un curso, un proyecto o una situación del día a día) y expliques qué aprendiste y cómo piensas aplicarlo.\n\nTen en cuenta: estructura clara (introducción, desarrollo y cierre), ejemplos concretos y un lenguaje cuidado.',
+      exampleRubric: 'Puntuación máxima: 10 puntos.\n\n1. Contenido y ajuste a la tarea (0-4): describe una experiencia concreta, explica qué aprendió y cómo lo aplicará. 4 = todo ello con ejemplos concretos; 2 = lo menciona pero de forma vaga; 0 = no responde al enunciado.\n2. Organización (0-3): introducción, desarrollo y cierre claros; ideas ordenadas y conectadas. 3 = muy claro; 1 = ideas desordenadas.\n3. Lengua (0-3): corrección gramatical, vocabulario variado y adecuado, ortografía. 3 = muy pocos errores; 1 = errores que dificultan la comprensión.\n\nPenaliza con hasta 2 puntos si el texto tiene menos de 120 palabras o más de 250.',
       errorPrefix: 'Error: ', locale: 'es-ES',
       errors: {
         no_session: 'La sesión ha caducado. Vuelve a abrir el configurador desde el menú del sitio.',
@@ -103,26 +105,28 @@
         bad_name: 'El nombre solo puede tener letras, números, guion, guion bajo y punto, y no puede empezar por un signo.',
         enunciado_too_long: 'El enunciado es demasiado largo (máximo 20.000 caracteres).',
         rubrica_too_long: 'La rúbrica es demasiado larga (máximo 40.000 caracteres).',
-        not_found: 'No existe esa tarea.', write_error: 'No se ha podido guardar. Avisa al administrador.'
+        not_found: 'No existe esa evaluación.', write_error: 'No se ha podido guardar. Avisa al administrador.'
       }
     },
     en: {
-      language: 'Language', title: 'Task configurator', course: 'Course: ', listTitle: 'Tasks of this course', newTask: '+ New task',
-      nameLabel: 'Task name', nameHint: '(letters, digits, hyphen and dot; no spaces)',
+      language: 'Language', title: 'Evaluation configurator', course: 'Course: ', listTitle: 'Evaluations of this course', newTask: '+ New evaluation',
+      nameLabel: 'Evaluation name', nameHint: '(only to identify it here: letters, digits, hyphen and dot; no spaces)',
       statementLabel: 'Statement', statementHint: '(students will see it)',
       rubricLabel: 'Rubric', rubricHint: '(used only by the grader; students never see it)',
       save: 'Save', delete: 'Delete',
-      lineIntro: 'In the Sakai activity, under <em>Custom parameters</em>, write this line:', copy: 'Copy',
-      usageTitle: 'Activities that use this task', usageHint: 'Only activities that someone has already opened are listed.',
+      lineIntro: 'Optional: to fix this evaluation directly in the link of a Sakai activity, write this line under <em>Custom parameters</em> (otherwise assign it in the table below):', copy: 'Copy',
+      usageTitle: 'Activities that use this evaluation', usageHint: 'Only activities that someone has already opened are listed.',
       untitled: '(untitled)', accesses: 'student launches', last: 'last', activity: 'activity', activities: 'activities',
-      nameRequired: 'Please type a name for the task.', saved: 'Saved. Students who open the activity from now on will see this statement.',
-      deleted: 'Task deleted.', copied: 'Copied.',
-      confirmRename: (a) => 'You are saving a task under a different name. The previous one ("' + a + '") is kept. Continue?',
-      confirmDelete: (n) => 'Delete the task "' + n + '"? Activities that use it will no longer be graded.',
-      duplicate: 'Duplicate', duplicated: 'Duplicated. Change the name and save to create an independent task with the same statement and rubric.',
-      activitiesTitle: 'Activities of this course', activitiesHint: 'These are the activities (assignments, menu, content...) that someone has already opened. Choose which task each one uses; several activities can use the same task.',
-      colTitle: 'Activity', colLast: 'Last access', colAccesses: 'Student launches', colTask: 'Assigned task', noneOption: '— not assigned —',
+      nameRequired: 'Please type a name for the evaluation.', saved: 'Saved. Students who open the activity from now on will see this statement. Remember to assign it to an activity in the table below.',
+      deleted: 'Evaluation deleted.', copied: 'Copied.',
+      confirmRename: (a) => 'You are saving an evaluation under a different name. The previous one ("' + a + '") is kept. Continue?',
+      confirmDelete: (n) => 'Delete the evaluation "' + n + '"? Activities that use it will no longer be graded.',
+      duplicate: 'Duplicate', duplicated: 'Duplicated. Change the name and save to create an independent evaluation with the same statement and rubric.',
+      activitiesTitle: 'Activities of this course', activitiesHint: 'These are the Sakai activities (assignments, menu, content...) that someone has already opened. Choose which evaluation each one uses; several activities can use the same evaluation.',
+      colTitle: 'Activity', colLast: 'Last access', colAccesses: 'Student launches', colTask: 'Assigned evaluation', noneOption: '— not assigned —',
       viaParam: 'set in the link (tarea=', assigned: 'Assigned.', unassigned: 'Assignment removed.',
+      exampleName: 'example-essay', exampleStatement: 'Write a text of 150 to 200 words describing a recent learning experience (a course, a project or an everyday situation) and explaining what you learned and how you plan to apply it.\n\nPlease include a clear structure (introduction, body and conclusion), concrete examples and careful language.',
+      exampleRubric: 'Maximum score: 10 points.\n\n1. Content and fit to the task (0-4): describes a concrete experience, explains what was learned and how it will be applied. 4 = all of it with concrete examples; 2 = mentioned but vague; 0 = does not answer the statement.\n2. Organisation (0-3): clear introduction, body and conclusion; ideas ordered and connected. 3 = very clear; 1 = disorganised ideas.\n3. Language (0-3): grammatical accuracy, varied and appropriate vocabulary, spelling. 3 = very few errors; 1 = errors that hinder understanding.\n\nDeduct up to 2 points if the text has fewer than 120 or more than 250 words.',
       errorPrefix: 'Error: ', locale: 'en-GB',
       errors: {
         no_session: 'The session has expired. Open the configurator again from the site menu.',
@@ -131,26 +135,28 @@
         bad_name: 'The name can only contain letters, digits, hyphen, underscore and dot, and cannot start with a symbol.',
         enunciado_too_long: 'The statement is too long (20,000 characters at most).',
         rubrica_too_long: 'The rubric is too long (40,000 characters at most).',
-        not_found: 'That task does not exist.', write_error: 'It could not be saved. Please tell the administrator.'
+        not_found: 'That evaluation does not exist.', write_error: 'It could not be saved. Please tell the administrator.'
       }
     },
     va: {
-      language: 'Idioma', title: 'Configurador de tasques', course: 'Curs: ', listTitle: 'Tasques d\'este curs', newTask: '+ Nova tasca',
-      nameLabel: 'Nom de la tasca', nameHint: '(lletres, números, guió i punt; sense espais)',
+      language: 'Idioma', title: 'Configurador d\'avaluacions', course: 'Curs: ', listTitle: 'Avaluacions d\'este curs', newTask: '+ Nova avaluació',
+      nameLabel: 'Nom de l\'avaluació', nameHint: '(només per a identificar-la ací: lletres, números, guió i punt; sense espais)',
       statementLabel: 'Enunciat', statementHint: '(el veurà l\'alumne)',
       rubricLabel: 'Rúbrica', rubricHint: '(només la usa el corrector; l\'alumne no la veu)',
       save: 'Guardar', delete: 'Esborrar',
-      lineIntro: 'A l\'activitat de Sakai, en <em>Paràmetres personalitzats</em>, escriu esta línia:', copy: 'Copiar',
-      usageTitle: 'Activitats que usen esta tasca', usageHint: 'Només apareixen les activitats que ja han sigut obertes per algú.',
+      lineIntro: 'Opcional: per a fixar esta avaluació directament a l\'enllaç d\'una activitat de Sakai, escriu en <em>Paràmetres personalitzats</em> esta línia (si no, assigna-la a la taula de baix):', copy: 'Copiar',
+      usageTitle: 'Activitats que usen esta avaluació', usageHint: 'Només apareixen les activitats que ja han sigut obertes per algú.',
       untitled: '(sense títol)', accesses: 'accessos d\'alumnes', last: 'últim', activity: 'activitat', activities: 'activitats',
-      nameRequired: 'Escriu un nom per a la tasca.', saved: 'Guardada. Els alumnes que òbriguen l\'activitat a partir d\'ara veuran este enunciat.',
-      deleted: 'Tasca esborrada.', copied: 'Copiat.',
-      confirmRename: (a) => 'Aneu a guardar una tasca amb un altre nom. L\'anterior ("' + a + '") es manté. Voleu continuar?',
-      confirmDelete: (n) => 'Voleu esborrar la tasca "' + n + '"? Les activitats que la usen deixaran de poder corregir.',
-      duplicate: 'Duplicar', duplicated: 'Duplicada. Canvia el nom i guarda per a crear una tasca independent amb el mateix enunciat i la mateixa rúbrica.',
-      activitiesTitle: 'Activitats d\'este curs', activitiesHint: 'Apareixen les activitats (tasques, menú, continguts...) que ja han sigut obertes per algú. Tria quina tasca usa cadascuna; diverses activitats poden usar la mateixa.',
-      colTitle: 'Activitat', colLast: 'Últim accés', colAccesses: 'Accessos d\'alumnes', colTask: 'Tasca assignada', noneOption: '— sense assignar —',
+      nameRequired: 'Escriu un nom per a l\'avaluació.', saved: 'Guardada. Els alumnes que òbriguen l\'activitat a partir d\'ara veuran este enunciat. Recorda assignar-la a una activitat a la taula de baix.',
+      deleted: 'Avaluació esborrada.', copied: 'Copiat.',
+      confirmRename: (a) => 'Aneu a guardar una avaluació amb un altre nom. L\'anterior ("' + a + '") es manté. Voleu continuar?',
+      confirmDelete: (n) => 'Voleu esborrar l\'avaluació "' + n + '"? Les activitats que la usen deixaran de poder corregir.',
+      duplicate: 'Duplicar', duplicated: 'Duplicada. Canvia el nom i guarda per a crear una avaluació independent amb el mateix enunciat i la mateixa rúbrica.',
+      activitiesTitle: 'Activitats d\'este curs', activitiesHint: 'Apareixen les activitats de Sakai (tasques, menú, continguts...) que ja han sigut obertes per algú. Tria quina avaluació usa cadascuna; diverses activitats poden usar la mateixa.',
+      colTitle: 'Activitat', colLast: 'Últim accés', colAccesses: 'Accessos d\'alumnes', colTask: 'Avaluació assignada', noneOption: '— sense assignar —',
       viaParam: 'indicada a l\'enllaç (tarea=', assigned: 'Assignada.', unassigned: 'Assignació llevada.',
+      exampleName: 'exemple-redaccio', exampleStatement: 'Redacta un text d\'entre 150 i 200 paraules en què descriguis una experiència recent d\'aprenentatge (un curs, un projecte o una situació del dia a dia) i expliques què vas aprendre i com penses aplicar-ho.\n\nTingues en compte: estructura clara (introducció, desenvolupament i tancament), exemples concrets i un llenguatge acurat.',
+      exampleRubric: 'Puntuació màxima: 10 punts.\n\n1. Contingut i ajust a la tasca (0-4): descriu una experiència concreta, explica què va aprendre i com ho aplicarà. 4 = tot això amb exemples concrets; 2 = ho esmenta però de forma vaga; 0 = no respon a l\'enunciat.\n2. Organització (0-3): introducció, desenvolupament i tancament clars; idees ordenades i connectades. 3 = molt clar; 1 = idees desordenades.\n3. Llengua (0-3): correcció gramatical, vocabulari variat i adequat, ortografia. 3 = molt pocs errors; 1 = errors que dificulten la comprensió.\n\nPenalitza fins a 2 punts si el text té menys de 120 paraules o més de 250.',
       errorPrefix: 'Error: ', locale: 'ca-ES',
       errors: {
         no_session: 'La sessió ha caducat. Torna a obrir el configurador des del menú del lloc.',
@@ -159,7 +165,7 @@
         bad_name: 'El nom només pot tindre lletres, números, guió, guió baix i punt, i no pot començar per un signe.',
         enunciado_too_long: 'L\'enunciat és massa llarg (màxim 20.000 caràcters).',
         rubrica_too_long: 'La rúbrica és massa llarga (màxim 40.000 caràcters).',
-        not_found: 'No existix eixa tasca.', write_error: 'No s\'ha pogut guardar. Avisa l\'administrador.'
+        not_found: 'No existix eixa avaluació.', write_error: 'No s\'ha pogut guardar. Avisa l\'administrador.'
       }
     }
   };
@@ -182,6 +188,7 @@
   function when(ts) { return ts ? new Date(ts * 1000).toLocaleString(t().locale) : ''; }
 
   function applyLang() {
+    const retranslate = exampleUntouched();
     document.documentElement.lang = lang === 'va' ? 'ca' : lang;
     document.title = t().title;
     document.querySelectorAll('[data-i18n]').forEach((el) => {
@@ -189,6 +196,7 @@
       if (el.getAttribute('data-i18n') === 'lineIntro') { el.innerHTML = text; } else { el.textContent = text; }
     });
     $('lang').value = lang;
+    if (retranslate) loadExample();
     $('course').textContent = courseTitle ? t().course + courseTitle : '';
     if (lastList) renderList(lastList);
     showUsage(lastUsage);
@@ -200,6 +208,18 @@
                                     body: JSON.stringify(Object.assign({ token: token }, body)) });
     let data; try { data = await resp.json(); } catch (e) { data = { success: false, error: 'bad_response' }; }
     return data;
+  }
+  // Example statement and rubric, to show the teacher what to write. It is only text in the boxes: nothing is saved
+  // until the teacher presses Save. If the language changes while the example is untouched, it is translated too.
+  let exampleLang = null;
+  function loadExample() {
+    $('name').value = t().exampleName; $('enunciado').value = t().exampleStatement; $('rubrica').value = t().exampleRubric;
+    exampleLang = lang; showLine();
+  }
+  function exampleUntouched() {
+    if (!exampleLang) return false;
+    const e = T[exampleLang];
+    return $('name').value === e.exampleName && $('enunciado').value === e.exampleStatement && $('rubrica').value === e.exampleRubric;
   }
   function showLine() {
     const n = $('name').value.trim();
@@ -275,6 +295,7 @@
     const linksData = await call({ action: 'links' });
     lastLinks = linksData.success ? linksData.links : [];
     renderLinks();
+    if (!current && !$('name').value && !$('enunciado').value && !$('rubrica').value) loadExample();
   }
   async function openTask(name) {
     const data = await call({ action: 'get', name: name });
@@ -290,8 +311,8 @@
     applyLang();
   });
   $('new-btn').addEventListener('click', () => {
-    current = null; $('name').value = ''; $('enunciado').value = ''; $('rubrica').value = '';
-    showUsage([]); $('msg').className = ''; showLine(); $('name').focus(); refresh(null);
+    current = null; $('name').value = ''; $('enunciado').value = ''; $('rubrica').value = ''; exampleLang = null;
+    showUsage([]); $('msg').className = ''; loadExample(); $('name').focus(); refresh(null);
   });
   $('name').addEventListener('input', showLine);
   $('dup-btn').addEventListener('click', () => {
