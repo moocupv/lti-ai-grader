@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Task configurator</title>
+<style>
+  body { font-family: Arial, sans-serif; margin: 0; padding: 20px; background: #f5f5f5; color: #202124; }
+  .wrap { max-width: 980px; margin: 0 auto; background: #fff; padding: 24px 28px; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,.1); }
+  h1 { margin-top: 0; font-size: 1.4em; } h2 { font-size: 1.1em; margin: 22px 0 8px; }
+  .course { color: #5f6368; margin-bottom: 18px; }
+  .cols { display: grid; grid-template-columns: 240px 1fr; gap: 24px; }
+  @media (max-width: 760px) { .cols { grid-template-columns: 1fr; } }
+  ul#list { list-style: none; padding: 0; margin: 0; border: 1px solid #dadce0; border-radius: 6px; max-height: 360px; overflow: auto; }
+  ul#list li { padding: 9px 12px; cursor: pointer; border-bottom: 1px solid #eee; }
+  ul#list li:hover, ul#list li.sel { background: #e8f0fe; }
+  ul#list li small { display: block; color: #5f6368; }
+  label { display: block; font-weight: bold; margin-top: 14px; }
+  input[type=text], textarea { width: 100%; box-sizing: border-box; padding: 9px; border: 1px solid #dadce0; border-radius: 6px; font: inherit; }
+  textarea { min-height: 170px; resize: vertical; }
+  .hint { color: #5f6368; font-size: .9em; font-weight: normal; }
+  button { background: #1a73e8; color: #fff; border: 0; border-radius: 20px; padding: 9px 22px; font-size: 1em; cursor: pointer; margin: 14px 8px 0 0; }
+  button.secondary { background: #fff; color: #1a73e8; border: 1px solid #1a73e8; } button.danger { background: #c5221f; }
+  button:disabled { background: #bdc1c6; cursor: not-allowed; }
+  #msg { margin-top: 14px; padding: 10px 12px; border-radius: 6px; display: none; } #msg.ok { background: #e8f5e9; color: #1b5e20; display: block; } #msg.err { background: #fce8e6; color: #c5221f; display: block; }
+  code { background: #f1f3f4; padding: 2px 6px; border-radius: 4px; }
+  .langbar { text-align: right; margin-bottom: 8px; } .langbar select { padding: 4px 8px; border: 1px solid #dadce0; border-radius: 6px; font: inherit; }
+  table#acts { width: 100%; border-collapse: collapse; margin-top: 8px; } #acts th, #acts td { text-align: left; padding: 7px 8px; border-bottom: 1px solid #eee; vertical-align: middle; }
+  #acts th { background: #f1f3f4; font-size: .9em; } #acts tr.pending td { background: #fff8e1; } #acts select { padding: 4px; max-width: 220px; }
+  .section { margin-top: 28px; border-top: 1px solid #dadce0; padding-top: 6px; }
+  #line { margin-top: 12px; display: none; background: #fff8e1; border-left: 4px solid #f9ab00; padding: 10px 12px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="langbar"><label for="lang" style="display:inline;font-weight:normal;margin:0 6px 0 0"><span data-i18n="language"></span></label>
+    <select id="lang"><option value="es">Español</option><option value="en">English</option><option value="va">Valencià</option></select></div>
+  <h1 data-i18n="title"></h1>
+  <div class="course" id="course"></div>
+  <div id="app" style="display:none">
+    <div class="cols">
+      <div>
+        <h2 style="margin-top:0" data-i18n="listTitle"></h2>
+        <ul id="list"></ul>
+        <button type="button" class="secondary" id="new-btn" data-i18n="newTask"></button>
+      </div>
+      <div>
+        <label for="name"><span data-i18n="nameLabel"></span> <span class="hint" data-i18n="nameHint"></span></label>
+        <input type="text" id="name" maxlength="64" placeholder="examen-b2" autocomplete="off">
+        <label for="enunciado"><span data-i18n="statementLabel"></span> <span class="hint" data-i18n="statementHint"></span></label>
+        <textarea id="enunciado" maxlength="20000"></textarea>
+        <label for="rubrica"><span data-i18n="rubricLabel"></span> <span class="hint" data-i18n="rubricHint"></span></label>
+        <textarea id="rubrica" maxlength="40000"></textarea>
+        <button type="button" id="save-btn" data-i18n="save"></button>
+        <button type="button" class="secondary" id="dup-btn" data-i18n="duplicate"></button>
+        <button type="button" class="danger" id="delete-btn" data-i18n="delete"></button>
+        <div id="line"><span data-i18n="lineIntro"></span><br><code id="line-text"></code>
+          <button type="button" class="secondary" id="copy-btn" style="margin:0 0 0 8px;padding:3px 12px" data-i18n="copy"></button></div>
+        <div id="usage" style="display:none"><h2 data-i18n="usageTitle"></h2><ul id="usage-list"></ul>
+          <div class="hint" data-i18n="usageHint"></div></div>
+        <div id="msg"></div>
+      </div>
+    </div>
+    <div class="section">
+      <h2 data-i18n="activitiesTitle"></h2>
+      <div class="hint" data-i18n="activitiesHint"></div>
+      <table id="acts"></table>
+    </div>
+  </div>
+  <p id="fatal" style="display:none;color:#c5221f"></p>
+</div>
+<script>
+(function () {
+  const API = '/cgi-bin/lti-tareas.py';
+  const params = new URLSearchParams(location.search);
+  const token = params.get('token') || sessionStorage.getItem('lti_session_token');
+  const $ = (id) => document.getElementById(id);
+
+  // Languages: Spanish, English, Valencian. The first visit follows the browser; the choice is remembered.
+  const T = {
+    es: {
+      language: 'Idioma', title: 'Configurador de tareas', course: 'Curso: ', listTitle: 'Tareas de este curso', newTask: '+ Nueva tarea',
+      nameLabel: 'Nombre de la tarea', nameHint: '(letras, números, guion y punto; sin espacios)',
+      statementLabel: 'Enunciado', statementHint: '(lo verá el alumno)',
+      rubricLabel: 'Rúbrica', rubricHint: '(solo la usa el corrector; el alumno no la ve)',
+      save: 'Guardar', delete: 'Borrar',
+      lineIntro: 'En la actividad de Sakai, en <em>Parámetros personalizados</em>, escribe esta línea:', copy: 'Copiar',
+      usageTitle: 'Actividades que usan esta tarea', usageHint: 'Solo aparecen las actividades que ya han sido abiertas por alguien.',
+      untitled: '(sin título)', accesses: 'accesos de alumnos', last: 'último', activity: 'actividad', activities: 'actividades',
+      nameRequired: 'Escribe un nombre para la tarea.', saved: 'Guardada. Los alumnos que abran la actividad a partir de ahora verán este enunciado.',
+      deleted: 'Tarea borrada.', copied: 'Copiado.',
+      confirmRename: (a) => 'Vas a guardar una tarea con otro nombre. La anterior ("' + a + '") se mantiene. ¿Continuar?',
+      confirmDelete: (n) => '¿Borrar la tarea "' + n + '"? Las actividades que la usan dejarán de poder corregir.',
+      duplicate: 'Duplicar', duplicated: 'Duplicada. Cambia el nombre y guarda para crear una tarea independiente con el mismo enunciado y la misma rúbrica.',
+      activitiesTitle: 'Actividades de este curso', activitiesHint: 'Aparecen las actividades (tareas, menú, contenidos...) que ya han sido abiertas por alguien. Elige qué tarea usa cada una; varias actividades pueden usar la misma.',
+      colTitle: 'Actividad', colLast: 'Último acceso', colAccesses: 'Accesos de alumnos', colTask: 'Tarea asignada', noneOption: '— sin asignar —',
+      viaParam: 'indicada en el enlace (tarea=', assigned: 'Asignada.', unassigned: 'Asignación quitada.',
+      errorPrefix: 'Error: ', locale: 'es-ES',
+      errors: {
+        no_session: 'La sesión ha caducado. Vuelve a abrir el configurador desde el menú del sitio.',
+        not_verified: 'No se ha podido verificar el acceso desde la plataforma. Vuelve a abrir el configurador desde el menú del sitio.',
+        not_teacher: 'Solo el profesorado puede usar el configurador.',
+        bad_name: 'El nombre solo puede tener letras, números, guion, guion bajo y punto, y no puede empezar por un signo.',
+        enunciado_too_long: 'El enunciado es demasiado largo (máximo 20.000 caracteres).',
+        rubrica_too_long: 'La rúbrica es demasiado larga (máximo 40.000 caracteres).',
+        not_found: 'No existe esa tarea.', write_error: 'No se ha podido guardar. Avisa al administrador.'
+      }
+    },
+    en: {
+      language: 'Language', title: 'Task configurator', course: 'Course: ', listTitle: 'Tasks of this course', newTask: '+ New task',
+      nameLabel: 'Task name', nameHint: '(letters, digits, hyphen and dot; no spaces)',
+      statementLabel: 'Statement', statementHint: '(students will see it)',
+      rubricLabel: 'Rubric', rubricHint: '(used only by the grader; students never see it)',
+      save: 'Save', delete: 'Delete',
+      lineIntro: 'In the Sakai activity, under <em>Custom parameters</em>, write this line:', copy: 'Copy',
+      usageTitle: 'Activities that use this task', usageHint: 'Only activities that someone has already opened are listed.',
+      untitled: '(untitled)', accesses: 'student launches', last: 'last', activity: 'activity', activities: 'activities',
+      nameRequired: 'Please type a name for the task.', saved: 'Saved. Students who open the activity from now on will see this statement.',
+      deleted: 'Task deleted.', copied: 'Copied.',
+      confirmRename: (a) => 'You are saving a task under a different name. The previous one ("' + a + '") is kept. Continue?',
+      confirmDelete: (n) => 'Delete the task "' + n + '"? Activities that use it will no longer be graded.',
+      duplicate: 'Duplicate', duplicated: 'Duplicated. Change the name and save to create an independent task with the same statement and rubric.',
+      activitiesTitle: 'Activities of this course', activitiesHint: 'These are the activities (assignments, menu, content...) that someone has already opened. Choose which task each one uses; several activities can use the same task.',
+      colTitle: 'Activity', colLast: 'Last access', colAccesses: 'Student launches', colTask: 'Assigned task', noneOption: '— not assigned —',
+      viaParam: 'set in the link (tarea=', assigned: 'Assigned.', unassigned: 'Assignment removed.',
+      errorPrefix: 'Error: ', locale: 'en-GB',
+      errors: {
+        no_session: 'The session has expired. Open the configurator again from the site menu.',
+        not_verified: 'The access could not be verified with the platform. Open the configurator again from the site menu.',
+        not_teacher: 'Only teachers can use the configurator.',
+        bad_name: 'The name can only contain letters, digits, hyphen, underscore and dot, and cannot start with a symbol.',
+        enunciado_too_long: 'The statement is too long (20,000 characters at most).',
+        rubrica_too_long: 'The rubric is too long (40,000 characters at most).',
+        not_found: 'That task does not exist.', write_error: 'It could not be saved. Please tell the administrator.'
+      }
+    },
+    va: {
+      language: 'Idioma', title: 'Configurador de tasques', course: 'Curs: ', listTitle: 'Tasques d\'este curs', newTask: '+ Nova tasca',
+      nameLabel: 'Nom de la tasca', nameHint: '(lletres, números, guió i punt; sense espais)',
+      statementLabel: 'Enunciat', statementHint: '(el veurà l\'alumne)',
+      rubricLabel: 'Rúbrica', rubricHint: '(només la usa el corrector; l\'alumne no la veu)',
+      save: 'Guardar', delete: 'Esborrar',
+      lineIntro: 'A l\'activitat de Sakai, en <em>Paràmetres personalitzats</em>, escriu esta línia:', copy: 'Copiar',
+      usageTitle: 'Activitats que usen esta tasca', usageHint: 'Només apareixen les activitats que ja han sigut obertes per algú.',
+      untitled: '(sense títol)', accesses: 'accessos d\'alumnes', last: 'últim', activity: 'activitat', activities: 'activitats',
+      nameRequired: 'Escriu un nom per a la tasca.', saved: 'Guardada. Els alumnes que òbriguen l\'activitat a partir d\'ara veuran este enunciat.',
+      deleted: 'Tasca esborrada.', copied: 'Copiat.',
+      confirmRename: (a) => 'Aneu a guardar una tasca amb un altre nom. L\'anterior ("' + a + '") es manté. Voleu continuar?',
+      confirmDelete: (n) => 'Voleu esborrar la tasca "' + n + '"? Les activitats que la usen deixaran de poder corregir.',
+      duplicate: 'Duplicar', duplicated: 'Duplicada. Canvia el nom i guarda per a crear una tasca independent amb el mateix enunciat i la mateixa rúbrica.',
+      activitiesTitle: 'Activitats d\'este curs', activitiesHint: 'Apareixen les activitats (tasques, menú, continguts...) que ja han sigut obertes per algú. Tria quina tasca usa cadascuna; diverses activitats poden usar la mateixa.',
+      colTitle: 'Activitat', colLast: 'Últim accés', colAccesses: 'Accessos d\'alumnes', colTask: 'Tasca assignada', noneOption: '— sense assignar —',
+      viaParam: 'indicada a l\'enllaç (tarea=', assigned: 'Assignada.', unassigned: 'Assignació llevada.',
+      errorPrefix: 'Error: ', locale: 'ca-ES',
+      errors: {
+        no_session: 'La sessió ha caducat. Torna a obrir el configurador des del menú del lloc.',
+        not_verified: 'No s\'ha pogut verificar l\'accés des de la plataforma. Torna a obrir el configurador des del menú del lloc.',
+        not_teacher: 'Només el professorat pot usar el configurador.',
+        bad_name: 'El nom només pot tindre lletres, números, guió, guió baix i punt, i no pot començar per un signe.',
+        enunciado_too_long: 'L\'enunciat és massa llarg (màxim 20.000 caràcters).',
+        rubrica_too_long: 'La rúbrica és massa llarga (màxim 40.000 caràcters).',
+        not_found: 'No existix eixa tasca.', write_error: 'No s\'ha pogut guardar. Avisa l\'administrador.'
+      }
+    }
+  };
+
+  function pickLang() {
+    let saved = null;
+    try { saved = localStorage.getItem('configurator_lang'); } catch (e) {}
+    if (saved && T[saved]) return saved;
+    const nav = (navigator.language || 'es').toLowerCase();
+    if (nav.startsWith('ca') || nav.startsWith('va')) return 'va';
+    return nav.startsWith('en') ? 'en' : 'es';
+  }
+  let lang = pickLang();
+  const t = () => T[lang];
+
+  let current = null, lastList = null, lastUsage = [], lastLinks = [], courseTitle = '';
+
+  function show(text, ok) { const m = $('msg'); m.textContent = text; m.className = ok ? 'ok' : 'err'; }
+  function fail(data) { show(t().errors[data.error] || (t().errorPrefix + data.error), false); }
+  function when(ts) { return ts ? new Date(ts * 1000).toLocaleString(t().locale) : ''; }
+
+  function applyLang() {
+    document.documentElement.lang = lang === 'va' ? 'ca' : lang;
+    document.title = t().title;
+    document.querySelectorAll('[data-i18n]').forEach((el) => {
+      const text = t()[el.getAttribute('data-i18n')];
+      if (el.getAttribute('data-i18n') === 'lineIntro') { el.innerHTML = text; } else { el.textContent = text; }
+    });
+    $('lang').value = lang;
+    $('course').textContent = courseTitle ? t().course + courseTitle : '';
+    if (lastList) renderList(lastList);
+    showUsage(lastUsage);
+    renderLinks();
+  }
+
+  async function call(body) {
+    const resp = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify(Object.assign({ token: token }, body)) });
+    let data; try { data = await resp.json(); } catch (e) { data = { success: false, error: 'bad_response' }; }
+    return data;
+  }
+  function showLine() {
+    const n = $('name').value.trim();
+    $('line').style.display = n ? 'block' : 'none';
+    $('line-text').textContent = 'tarea=' + n;
+  }
+  function showUsage(rows) {
+    lastUsage = rows;
+    const ul = $('usage-list'); ul.textContent = '';
+    rows.forEach((r) => {
+      const li = document.createElement('li');
+      li.textContent = (r.title || t().untitled) + ' · ' + r.link + ' · ' + r.n + ' ' + t().accesses + ' · ' + t().last + ': ' + when(r.last);
+      ul.appendChild(li);
+    });
+    $('usage').style.display = rows.length ? 'block' : 'none';
+  }
+  function renderList(tareas, select) {
+    const ul = $('list'); ul.textContent = '';
+    tareas.forEach((task) => {
+      const li = document.createElement('li');
+      li.textContent = task.name;
+      const small = document.createElement('small');
+      small.textContent = when(task.updated) + (task.activities ? ' · ' + task.activities + ' ' + (task.activities === 1 ? t().activity : t().activities) : '');
+      li.appendChild(small);
+      if (task.name === (select || current)) li.className = 'sel';
+      li.addEventListener('click', () => openTask(task.name));
+      ul.appendChild(li);
+    });
+  }
+
+  function renderLinks() {
+    const table = $('acts'); table.textContent = '';
+    if (!lastLinks.length) { $('acts').style.display = 'none'; return; }
+    table.style.display = 'table';
+    const head = document.createElement('tr');
+    ['colTitle', 'colLast', 'colAccesses', 'colTask'].forEach((k) => { const th = document.createElement('th'); th.textContent = t()[k]; head.appendChild(th); });
+    table.appendChild(head);
+    lastLinks.forEach((row) => {
+      const tr = document.createElement('tr');
+      if (!row.tarea && !row.param) tr.className = 'pending';
+      const title = document.createElement('td'); title.textContent = (row.title || t().untitled) + ' · ' + row.link;
+      const last = document.createElement('td'); last.textContent = when(row.last);
+      const n = document.createElement('td'); n.textContent = String(row.n);
+      const pick = document.createElement('td');
+      if (row.param) {
+        pick.textContent = row.param + ' (' + t().viaParam + row.param + ')';
+      } else {
+        const select = document.createElement('select');
+        const none = document.createElement('option'); none.value = ''; none.textContent = t().noneOption; select.appendChild(none);
+        (lastList || []).forEach((task) => { const o = document.createElement('option'); o.value = task.name; o.textContent = task.name; select.appendChild(o); });
+        select.value = row.tarea || '';
+        select.addEventListener('change', async () => {
+          const data = await call({ action: 'assign', link: row.link, name: select.value || null });
+          if (!data.success) { fail(data); select.value = row.tarea || ''; return; }
+          row.tarea = select.value || null; tr.className = row.tarea ? '' : 'pending';
+          show(row.tarea ? t().assigned : t().unassigned, true); refresh(current);
+        });
+        pick.appendChild(select);
+      }
+      [title, last, n, pick].forEach((td) => tr.appendChild(td));
+      table.appendChild(tr);
+    });
+  }
+
+  async function refresh(select) {
+    const data = await call({ action: 'list' });
+    if (!data.success) { $('app').style.display = 'none'; $('fatal').style.display = 'block'; $('fatal').textContent = t().errors[data.error] || data.error; return; }
+    courseTitle = data.context_title || '';
+    $('course').textContent = courseTitle ? t().course + courseTitle : '';
+    lastList = data.tareas;
+    renderList(data.tareas, select);
+    $('app').style.display = 'block';
+    const linksData = await call({ action: 'links' });
+    lastLinks = linksData.success ? linksData.links : [];
+    renderLinks();
+  }
+  async function openTask(name) {
+    const data = await call({ action: 'get', name: name });
+    if (!data.success) return fail(data);
+    current = name; $('name').value = name; $('enunciado').value = data.enunciado; $('rubrica').value = data.rubrica;
+    showUsage(data.usage || []);
+    $('msg').className = ''; showLine(); refresh(name);
+  }
+
+  $('lang').addEventListener('change', () => {
+    lang = $('lang').value;
+    try { localStorage.setItem('configurator_lang', lang); } catch (e) {}
+    applyLang();
+  });
+  $('new-btn').addEventListener('click', () => {
+    current = null; $('name').value = ''; $('enunciado').value = ''; $('rubrica').value = '';
+    showUsage([]); $('msg').className = ''; showLine(); $('name').focus(); refresh(null);
+  });
+  $('name').addEventListener('input', showLine);
+  $('dup-btn').addEventListener('click', () => {
+    const base = ($('name').value.trim() || 'tarea').slice(0, 60);
+    current = null; $('name').value = base + '-2'; showUsage([]); showLine(); $('name').focus(); $('name').select();
+    show(t().duplicated, true);
+  });
+  $('save-btn').addEventListener('click', async () => {
+    const name = $('name').value.trim();
+    if (!name) return show(t().nameRequired, false);
+    if (current && current !== name && !confirm(t().confirmRename(current))) return;
+    const data = await call({ action: 'save', name: name, enunciado: $('enunciado').value, rubrica: $('rubrica').value });
+    if (!data.success) return fail(data);
+    current = name; show(t().saved, true);
+    showLine(); refresh(name);
+  });
+  $('delete-btn').addEventListener('click', async () => {
+    const name = $('name').value.trim();
+    if (!name || !confirm(t().confirmDelete(name))) return;
+    const data = await call({ action: 'delete', name: name });
+    if (!data.success) return fail(data);
+    $('new-btn').click(); show(t().deleted, true);
+  });
+  $('copy-btn').addEventListener('click', () => { try { navigator.clipboard.writeText($('line-text').textContent); show(t().copied, true); } catch (e) {} });
+
+  applyLang();
+  if (!token) { $('fatal').style.display = 'block'; $('fatal').textContent = t().errors.no_session; }
+  else refresh(null);
+})();
+</script>
+</body>
+</html>

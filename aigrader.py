@@ -385,7 +385,40 @@ def load_lti_session(session_token, config):
     except OSError:
         pass
     lti_params = session_data.get('lti_params', {}) if isinstance(session_data, dict) else {}
+    if isinstance(session_data, dict):
+        lti_params = dict(lti_params, _sig=session_data.get('sig'))      # result of the launch signature check
     return lti_params, True
+
+try:
+    import tareas_store                      # teachers' tasks (statement + rubric), see lti-tareas.py
+except ImportError:                          # the grader keeps working without it, just without tasks
+    tareas_store = None
+
+DEFAULT_TASK_TEMPLATE = (
+    "{instrucciones}\n\n"
+    "=== ENUNCIADO DE LA TAREA ===\n{enunciado}\n\n"
+    "=== RÚBRICA DE EVALUACIÓN ===\n{rubrica}"
+)
+
+def load_task(lti_params, config):
+    """(name, task) of the teacher's task for this launch: `name` is None if no task is named or assigned,
+    `task` is None if it does not exist. Only for a launch whose OAuth signature was verified by lti-receiver.py
+    ("_sig" == "ok"): otherwise anyone could post a launch that names any task. The rubric is read here, on the
+    server, and never sent to the browser."""
+    if tareas_store is None or not isinstance(lti_params, dict):
+        return None, None
+    return tareas_store.find_task(lti_params, lti_params.get('_sig'), config.get("tareas_dir"))
+
+def config_with_task(config, task):
+    """A copy of the config whose system_instructions include the task. {instrucciones}, {enunciado} and
+    {rubrica} of config["task_template"] (default: DEFAULT_TASK_TEMPLATE) are replaced in one pass, so any
+    braces in the teacher's text are harmless."""
+    template = config.get("task_template") or DEFAULT_TASK_TEMPLATE
+    values = {"instrucciones": config.get("system_instructions", ""),
+              "enunciado": task.get("enunciado", ""), "rubrica": task.get("rubrica", "")}
+    # One pass over the template: text inserted from a value is never searched again for markers.
+    text = re.sub(r"\{(instrucciones|enunciado|rubrica)\}", lambda m: str(values[m.group(1)]), template)
+    return dict(config, system_instructions=text)
 
 def run(config):
     setup_environment(config.get("DEBUG", False))
@@ -429,7 +462,25 @@ def run(config):
         lti_params, session_found = load_lti_session(session_token, config)
         set_log_context(lti_params)
 
-        result = call_ai_api(student_input, config)
+        task_name, task = load_task(lti_params, config)
+        if config.get("require_task") and not task:
+            # Generic grader: without the teacher's task there is no rubric, so nothing is corrected.
+            if not session_found:
+                reason = "no_session"
+            elif lti_params.get('_sig') != 'ok':
+                reason = "not_verified"
+            elif not task_name:
+                reason = "no_assignment"
+            else:
+                reason = "task_not_found"
+            log_event("no_task", reason=reason, tarea=task_name)
+            sys.stdout.write(json.dumps({'success': False, 'error': 'No task configured for this activity.',
+                                         'error_code': 'no_task'}))
+            return
+        if task:
+            log_event("task_used", tarea=task_name)
+
+        result = call_ai_api(student_input, config_with_task(config, task) if task else config)
 
         if result.get('success'):
             feedback = result['feedback']
@@ -444,6 +495,10 @@ def run(config):
                     if config.get("send_grade_to_lms"):
                         # Counted with the other grades that did not reach the LMS in the health reports.
                         log_event("lms_grade_failed", reason="no_session")
+                elif config.get("send_grade_to_lms") and lti_params and not lti_params.get('lis_result_sourcedid'):
+                    # Practice: launched from a menu or a page, so the LMS gave nowhere to return a grade.
+                    # Not a failure (kept apart from lms_grade_failed in the health reports).
+                    log_event("lms_grade_skipped", reason="no_result_sourcedid")
                 elif config.get("send_grade_to_lms") and lti_params:
                     consumer_key = lti_params.get('oauth_consumer_key')
                     # Opt-in per consumer key (e.g. Sakai): Open edX and Moodle keep receiving the score only.

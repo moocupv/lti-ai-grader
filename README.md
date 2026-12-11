@@ -340,6 +340,58 @@ Names, e-mails, user ids and student texts are never logged.
 sudo grep 'event=ai_ok' /var/log/nginx/error.log | grep 'ctx=ESP_0_3701'
 ```
 
+## 6.4 Generic evaluator: statement and rubric written by the teacher (Sakai)
+
+Instead of one grader script per exam (rubric inside its `CONFIG`), a single generic evaluator can serve all the
+activities of a course. The teacher writes the **statement** and the **rubric** in a configurator, gives the task a
+short name and **assigns it to each activity from the configurator**. The rubric never reaches the student's browser, and
+one generic LTI tool (no parameters) serves every exam.
+
+| File | What it does |
+|---|---|
+| `configurador.html` + `lti-tareas.py` | The teachers' page (es/en/va) and its API (`list`, `get`, `save`, `delete`, `links`, `assign`) |
+| `tareas_store.py` | Storage in `/var/secure/tareas` (never in git): one JSON per task and one `.links` file per course with its activities and assignments |
+| `evaluador-generico.html` + `evaluate-generico-LTI-conf.py` | The generic evaluator page and its grader (`require_task: True`) |
+| `lti-receiver.py` | Checks the launch signature, opens the configurator only for a signed teacher (once per launch) and hands the statement to the page |
+
+**Flow**
+1. In the site menu, add the LTI tool `https://yourserver.com/cgi-bin/lti-receiver.py?file=/configurador.html` (same Sakai key and secret). It can be hidden or shown at will: the tasks are stored by course on the server, so they stay, and only a teacher's signed launch opens it.
+2. The teacher opens it and creates a task (`examen-b2`, statement, rubric). A task can also be **duplicated** (button *Duplicar*): it gives an independent copy, to adapt the statement or rubric of another one.
+3. In each activity (Assignments, Lessons, the menu, a text box), add the LTI link `https://yourserver.com/cgi-bin/lti-receiver.py?file=/evaluador-generico.html`, **with no custom parameters**. Use the same tool for all of them (Sakai gives every link its own `resource_link_id`, `content:N`).
+4. Each activity that is opened (by the teacher, in student view, or by a student) appears in the configurator under *Activities of this course*. The teacher picks the task for each one in a drop-down. Several activities can share one task; renaming a link or a task breaks nothing, because activities are identified by `resource_link_id`.
+5. A student opens the activity: the statement is shown, the correction uses the rubric on the server, and the grade goes back to Sakai. An activity with nothing assigned shows "this activity has no statement or correction assigned yet" and nothing is sent to the AI.
+6. For practice, use a second tool with *return grades* and *create grade columns* **unchecked**: no grade is sent and no error is logged (`event=lms_grade_skipped`).
+
+Optional: `tarea=name` in the link's custom parameters still works and wins over the assignment (the activity is listed as "set in the link"). Existing graders and Open edX are unaffected.
+
+**Install**
+```bash
+sudo install -d -o www-data -g www-data -m 0700 /var/secure/tareas /var/secure/lti_nonces
+sudo install -o root -g www-data -m 0755 lti-tareas.py /usr/lib/cgi-bin/
+sudo install -o root -g www-data -m 0644 tareas_store.py /usr/lib/cgi-bin/
+```
+(`deploy/deploy_to_server.sh` does the two `install` commands too.) The configurator's API is quick, so it is better to serve it from the receiver's pool, not from the one that waits for the AI. Next to the `lti-receiver.py` location of section 2.3:
+```nginx
+location = /cgi-bin/lti-tareas.py {
+    alias /usr/lib/cgi-bin/lti-tareas.py;
+    fastcgi_pass unix:/run/fcgiwrap-receiver.socket;
+    include /etc/nginx/fastcgi_params;
+    fastcgi_param SCRIPT_FILENAME /usr/lib/cgi-bin/lti-tareas.py;
+    fastcgi_read_timeout 15s;
+    client_max_body_size 1M;
+    limit_except POST { deny all; }
+}
+```
+
+**Security rules** (all checked by the tests)
+- `custom_tarea`, the course and the role are only trusted if the launch's OAuth signature was verified. Set `SIGNATURE_ENFORCE_FOR = ['sakai_key']` in `lti-receiver.py`. A launch that is not verified gets no task and the generic evaluator does not correct.
+- The configurator opens only with a valid signature **and** a teaching role, and each launch can be used once (nonce), so a captured launch cannot be replayed.
+- The course always comes from the verified session, never from the request: a teacher only sees and edits the tasks of their course.
+- Statement and rubric are never written to the logs. The statement is shown as plain text, never as HTML.
+- Without a task (nothing assigned, a name that does not exist, an expired session) the generic evaluator does **not** call the AI and the student gets a message to open the activity again.
+
+Optional: `task_template` in the grader's `CONFIG` chooses where the task goes in the instructions (markers `{instrucciones}`, `{enunciado}`, `{rubrica}`), and `tareas_dir` changes the folder.
+
 ## 7. Recommended Deployment from a Local Git Checkout
 
 For production, keep a local checkout of this repository outside the web root, for example:

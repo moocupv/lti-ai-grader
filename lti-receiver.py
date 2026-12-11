@@ -16,6 +16,12 @@ import hmac
 import urllib.parse
 from urllib.parse import parse_qs, parse_qsl
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    import tareas_store as store          # teachers' tasks (statement + rubric); optional
+except ImportError:
+    store = None
+
 # ⚙️ GLOBAL CONFIGURATION
 DEBUG = False
 REDIRECT_URL = '/C1-writing-correction-LTI.html' # Default destination
@@ -50,6 +56,14 @@ CONSUMER_SECRET_ENV = {
 PUBLIC_BASE_URL = ''
 # Seconds of difference accepted between oauth_timestamp and the server clock.
 SIGNATURE_MAX_SKEW = 900
+
+# 🧑‍🏫 TEACHERS' CONFIGURATOR. Pages (file names) that only a teacher may open, always with a valid signature
+# (whatever SIGNATURE_MODE says) and only once per launch (nonce), so a captured launch cannot be replayed.
+CONFIG_PAGES = ['configurador.html']
+# Pages that show a task chosen by the teacher. Verified launches to them are noted so the configurator can list
+# the activities of the course and let the teacher assign a task to each.
+TASK_PAGES = ['evaluador-generico.html']
+NONCE_DIR = '/var/secure/lti_nonces'
 
 if DEBUG:
     # (cgitb was removed in Python 3.13) Tracebacks go to the web server's error log, never to the browser.
@@ -93,10 +107,11 @@ def generate_token():
     chars = string.ascii_letters + string.digits
     return ''.join(random.SystemRandom().choice(chars) for _ in range(32))
 
-def save_session(token, lti_params):
+def save_session(token, lti_params, sig=None):
     ensure_session_dir()
     session_data = {
         'lti_params': lti_params,
+        'sig': sig,          # result of the signature check; aigrader.py trusts custom_tarea only if it is 'ok'
         'created_at': int(time.time()),
         'expires_at': int(time.time()) + SESSION_TIMEOUT
     }
@@ -217,6 +232,90 @@ def log_launch(status, params):
     except Exception:
         pass
 
+def target_name(params):
+    """File name of the page the launch is going to (the same one get_safe_redirect_url builds)."""
+    return os.path.basename(str(params.get('file') or REDIRECT_URL))
+
+def register_nonce(consumer, nonce):
+    """True the first time a (consumer, nonce) is seen, False if it was already used (a replayed launch)."""
+    if not nonce:
+        return False
+    try:
+        os.makedirs(NONCE_DIR, mode=0o700, exist_ok=True)
+        now = time.time()
+        for name in os.listdir(NONCE_DIR):                       # forget the old ones: the timestamp check
+            path = os.path.join(NONCE_DIR, name)                 # already rejects launches older than the skew
+            if os.stat(path).st_mtime < now - 2 * SIGNATURE_MAX_SKEW:
+                os.remove(path)
+        name = hashlib.sha256(f"{consumer}\0{nonce}".encode('utf-8')).hexdigest()
+        os.close(os.open(os.path.join(NONCE_DIR, name), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        return True
+    except OSError:                                               # already used, or cannot protect: do not open
+        return False
+
+# Notices shown when a launch is refused. The receiver does not know the user's language, so each one is given
+# in Spanish, English and Valencian at once (separated by <br>).
+MESSAGES = {
+    'signature': ("Firma LTI no válida. Abre la herramienta desde el curso.<br>"
+                  "Invalid LTI signature. Open the tool from the course.<br>"
+                  "Signatura LTI no vàlida. Obri l'eina des del curs."),
+    'teachers': ("Esta herramienta es solo para el profesorado.<br>"
+                 "This tool is for teachers only.<br>"
+                 "Esta eina és només per al professorat."),
+    'replay': ("Este acceso ya se había usado. Vuelve a abrir la herramienta desde el curso.<br>"
+               "This launch was already used. Open the tool again from the course.<br>"
+               "Este accés ja s'havia usat. Torna a obrir l'eina des del curs."),
+}
+
+def config_page_problem(sig_status, params):
+    """None if this launch may open the configurator, else a short reason for the teacher."""
+    if sig_status != 'ok':
+        return MESSAGES['signature']
+    if store is None or not store.is_teacher(params.get('roles')):
+        return MESSAGES['teachers']
+    if not register_nonce(params.get('oauth_consumer_key'), params.get('oauth_nonce')):
+        return MESSAGES['replay']
+    return None
+
+def js_json(value):
+    """JSON that is safe inside a <script> block (no </script>, no line separators)."""
+    return (json.dumps(value, ensure_ascii=False).replace('<', '\\u003c').replace('>', '\\u003e')
+            .replace('&', '\\u0026').replace('\u2028', '\\u2028').replace('\u2029', '\\u2029'))
+
+def task_for_launch(params, sig_status):
+    """What the student's browser may know about the task: its name and statement (NEVER the rubric).
+
+    The task comes from `tarea=` in the launch or from the assignment the teacher made for this activity.
+    Returns None if the launch is not verified (nothing is trusted then).
+    """
+    if store is None or sig_status != 'ok':
+        return None
+    name, task = store.find_task(params, sig_status)
+    if not task:
+        return {'name': name, 'missing': True}
+    return {'name': name, 'enunciado': task.get('enunciado', '')}
+
+def note_activity(params, sig_status):
+    """Remember that this activity opened the evaluator (verified launches to TASK_PAGES only)."""
+    if store is None or sig_status != 'ok' or target_name(params) not in TASK_PAGES:
+        return
+    store.record_link(params.get('context_id'), params.get('resource_link_id'), params.get('resource_link_title'),
+                      not store.is_teacher(params.get('roles')), params.get('custom_tarea'))
+
+def send_headers(allowed_origin, status=None):
+    if status:
+        print(f"Status: {status}")
+    print("Content-Type: text/html; charset=utf-8")
+    print(f"Access-Control-Allow-Origin: {allowed_origin}")
+    print("Access-Control-Allow-Methods: GET, POST, OPTIONS")
+    print("Access-Control-Allow-Headers: Content-Type")
+    print("Access-Control-Allow-Credentials: true")
+    print()
+
+def reject(allowed_origin, message):
+    send_headers(allowed_origin, "403 Forbidden")
+    print(f"<html><body><h1>403 Forbidden</h1><p>{message}</p></body></html>")
+
 def validate_origin():
     referer = os.environ.get('HTTP_REFERER', '')
     origin = os.environ.get('HTTP_ORIGIN', '')
@@ -240,19 +339,13 @@ def main():
     origin_header = os.environ.get('HTTP_ORIGIN', '')
     allowed_origin = origin_header if origin_header in ALLOWED_ORIGINS else '*'
 
-    print("Content-Type: text/html; charset=utf-8")
-    print(f"Access-Control-Allow-Origin: {allowed_origin}")
-    print("Access-Control-Allow-Methods: GET, POST, OPTIONS")
-    print("Access-Control-Allow-Headers: Content-Type")
-    print("Access-Control-Allow-Credentials: true")
-    print()
-
     method = os.environ.get('REQUEST_METHOD', 'GET')
-    if method == 'OPTIONS': return
+    if method == 'OPTIONS':
+        send_headers(allowed_origin)
+        return
 
     if method == 'POST' and not validate_origin():
-        print("<html><body><h1>403 Forbidden</h1></body></html>")
-        return
+        return reject(allowed_origin, "")
 
     # Debug info 
     referer = os.environ.get('HTTP_REFERER', 'No disponible')
@@ -260,31 +353,42 @@ def main():
 
     # Info page if no parameters
     if method == 'GET' and not os.environ.get('QUERY_STRING'):
+        send_headers(allowed_origin)
         print(f"<!DOCTYPE html><html><head><title>Activo</title></head><body><h1>✅ Receptor LTI Activo</h1><p>Destino: {redirect_target}</p></body></html>")
         return
 
-    if method == 'POST' and SIGNATURE_MODE != 'off':
+    sig_status = None
+    is_config_page = method == 'POST' and target_name(params) in CONFIG_PAGES
+    if method == 'POST' and (SIGNATURE_MODE != 'off' or is_config_page):
         sig_status, _ = check_launch_signature()
         log_launch(sig_status, params)
         enforced = SIGNATURE_MODE == 'enforce' or params.get('oauth_consumer_key') in SIGNATURE_ENFORCE_FOR
         if enforced and sig_status != 'ok':
-            print("<html><body><h1>403 Forbidden</h1><p>Invalid LTI signature.</p></body></html>")
-            return
+            return reject(allowed_origin, "Invalid LTI signature.")
+        if is_config_page:
+            problem = config_page_problem(sig_status, params)
+            if problem:
+                return reject(allowed_origin, problem)
+
+    send_headers(allowed_origin)
 
     validation = validate_lti(params)
     token = generate_token()
     
     if validation['is_valid']:
-        save_session(token, params)
+        save_session(token, params, sig_status)
         status_class, msg, delay, mode = 'success', '✅ LTI Session created', 1500, 'lti'
     elif validation['total'] > 0:
-        save_session(token, params)
+        save_session(token, params, sig_status)
         status_class, msg, delay, mode = 'warning', '⚠️ Partial session created', 2000, 'partial'
     else:
         status_class, msg, delay, mode = 'error', '❌ Standalone mode', 2000, 'standalone'
         token = None
 
     debug_css = "" if DEBUG else ".origin-debug { display: none; }"
+    task_js = js_json(task_for_launch(params, sig_status) if token else None)
+    if token:
+        note_activity(params, sig_status)
 
     print(f"""<!DOCTYPE html>
 <html>
@@ -309,12 +413,17 @@ def main():
         const sessionData = {{
             token: {json.dumps(token)},
             mode: {json.dumps(mode)},
-            target: {json.dumps(redirect_target)}
+            target: {json.dumps(redirect_target)},
+            task: {task_js}
         }};
 
         if (sessionData.token) {{
             localStorage.setItem('lti_session_token', sessionData.token);
             sessionStorage.setItem('lti_session_token', sessionData.token);
+        }}
+        // Statement of the task for this launch (never the rubric); one entry per session token, this tab only.
+        if (sessionData.token && sessionData.task) {{
+            sessionStorage.setItem('lti_task_' + sessionData.token, JSON.stringify(sessionData.task));
         }}
         localStorage.setItem('lti_mode', sessionData.mode);
         

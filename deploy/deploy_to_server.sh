@@ -47,6 +47,8 @@ done
 log "Deploying CGI application files to $CGI_DST"
 copy_if_exists "$REPO_DIR/aigrader.py" "$CGI_DST/aigrader.py" 0755 root www-data
 copy_if_exists "$REPO_DIR/lti-receiver.py" "$CGI_DST/lti-receiver.py" 0755 root www-data
+copy_if_exists "$REPO_DIR/lti-tareas.py" "$CGI_DST/lti-tareas.py" 0755 root www-data
+copy_if_exists "$REPO_DIR/tareas_store.py" "$CGI_DST/tareas_store.py" 0644 root www-data
 
 for src in "$REPO_DIR"/evaluate-*.py; do
     copy_if_exists "$src" "$CGI_DST/$(basename "$src")" 0755 root www-data

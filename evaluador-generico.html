@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Evaluador</title>
+    <script>
+        // Generic evaluator: the statement and the rubric come from the task that the teacher wrote in the
+        // configurator and named in the activity (custom parameter  tarea=nombre).
+        // The statement reaches this page through the session; the rubric stays on the server.
+        const CONFIG = {
+            title: "Evaluador",
+            lang: 'es',
+            taskHTML: ``,                       // the statement of the task is added below it
+            initialValue: "",
+            placeholder: "Escribe aquí tu respuesta...",
+            evaluatorUrl: '/cgi-bin/evaluate-generico-LTI-conf.py',
+            privacyUrl: "",
+            taskFromSession: true,              // show the teacher's statement; block the evaluation if there is none
+            practiceNotice: true,               // "this attempt does not count" when launched from a menu or a page
+            saveToLms: false,
+            debug: false
+        };
+    </script>
+    <script src="/aigrader.js" defer></script>
+</head>
+<body>
+    <div id="app-root">Cargando el sistema de evaluación...</div>
+</body>
+</html>

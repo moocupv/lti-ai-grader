@@ -1,5 +1,5 @@
 /**
- * 🛠️ AIGRADER ENGINE v2.9 (clear message when the AI does not answer in time; waiting message with elapsed time and a tip;
+ * 🛠️ AIGRADER ENGINE v3.0 (optional task statement from the session and practice notice; clear message when the AI does not answer in time; waiting message with elapsed time and a tip;
  *                         optional return of answer + AI correction to the LMS; feedback rendered as plain text)
  */
 
@@ -22,7 +22,9 @@ const EvaluatorEngine = {
             connError: "Connection Error: ",
             serverError: "Server Error: ",
 			emptySubmissionError: "ERROR: No response provided. Please write your task before submitting.\n\nGrade: 0 / 10",
-			invalidResponseError: "The AI model did not return a valid response. Please resubmit your answer as it may be a one-off error."
+			invalidResponseError: "The AI model did not return a valid response. Please resubmit your answer as it may be a one-off error.",
+            noTask: "This activity has no statement or correction assigned yet. If your teacher has already set it up, please open it again from the course.",
+            practiceNotice: "ℹ️ <strong>Practice mode:</strong> this attempt does not count for your grade."
         },
         es: {
             ltiConnected: "🔗 <strong>Modo LTI:</strong> Tu nota se enviará a la plataforma.",
@@ -40,7 +42,9 @@ const EvaluatorEngine = {
             connError: "Error de conexión: ",
             serverError: "Error del servidor: ",
 			emptySubmissionError: "ERROR: No has escrito ninguna respuesta. Por favor, realiza la tarea antes de enviar.\n\nNota: 0 / 10",
-		    invalidResponseError: "El modelo de inteligencia artificial no ha devuelto una respuesta válida. Vuelve a enviar tu respuesta, puede ser un fallo puntual."
+		    invalidResponseError: "El modelo de inteligencia artificial no ha devuelto una respuesta válida. Vuelve a enviar tu respuesta, puede ser un fallo puntual.",
+            noTask: "Esta actividad todavía no tiene enunciado ni corrección asignados. Si tu profesor ya la ha configurado, vuelve a abrirla desde el curso.",
+            practiceNotice: "ℹ️ <strong>Modo práctica:</strong> este intento no cuenta para tu nota."
 	    },
         va: {
             ltiConnected: "🔗 <strong>Mode LTI:</strong> La teua nota s'enviarà a la plataforma.",
@@ -58,7 +62,9 @@ const EvaluatorEngine = {
             connError: "Error de connexió: ",
             serverError: "Error del servidor: ",
 			emptySubmissionError: "ERROR: No has escrit cap resposta. Per favor, realitza la tasca abans d'enviar.\n\nNota: 0 / 10",
-			invalidResponseError: "El model d'intel·ligència artificial no ha retornat una resposta vàlida. Torna a enviar la teua resposta, pot ser una fallada puntual."
+			invalidResponseError: "El model d'intel·ligència artificial no ha retornat una resposta vàlida. Torna a enviar la teua resposta, pot ser una fallada puntual.",
+            noTask: "Esta activitat encara no té enunciat ni correcció assignats. Si el teu professor ja l'ha configurada, torna a obrir-la des del curs.",
+            practiceNotice: "ℹ️ <strong>Mode pràctica:</strong> este intent no compta per a la teua nota."
         }
     },
 
@@ -144,6 +150,7 @@ const EvaluatorEngine = {
     renderUI() {
         document.getElementById('ui-title').innerText = CONFIG.title;
         document.getElementById('task-html').innerHTML = CONFIG.taskHTML;
+        this.applySessionTask();
         document.getElementById('ui-label-input').innerText = this.txt.labelInput;
         document.getElementById('evaluate-btn').innerText = this.txt.evaluateBtn;
         document.getElementById('new-eval-btn').innerText = this.txt.newBtn;
@@ -153,6 +160,12 @@ const EvaluatorEngine = {
         if (CONFIG.privacyUrl) {
             const footer = document.getElementById('privacy-footer');
             footer.innerHTML = `<a href="${CONFIG.privacyUrl}" target="_blank">${this.txt.privacyLabel}</a>`;
+        }
+        // Optional: tell the student when this attempt will not be graded (launched from a menu or a page)
+        if (CONFIG.practiceNotice && !this.isLTI) {
+            const el = document.getElementById('standalone-mode');
+            el.innerHTML = this.txt.practiceNotice;
+            el.style.display = 'block';
         }
         if (CONFIG.debug) {
             if (this.isLTI) {
@@ -166,6 +179,30 @@ const EvaluatorEngine = {
             }
             console.log("Debug Mode: ON", { isLTI: this.isLTI, token: !!this.token });
         }
+    },
+
+    // Optional (CONFIG.taskFromSession): the statement the teacher wrote in the configurator, passed by lti-receiver.py
+    // in this tab's sessionStorage. It is shown as plain text (the teacher's text is never parsed as HTML).
+    // The rubric is never here: the server adds it to the AI request.
+    applySessionTask() {
+        if (!CONFIG.taskFromSession) return;
+        let task = null;
+        try { task = JSON.parse(sessionStorage.getItem('lti_task_' + this.token) || 'null'); } catch (e) { task = null; }
+        const box = document.getElementById('task-html');
+        if (!task || task.missing || typeof task.enunciado !== 'string') {
+            this.taskMissing = true;
+            const warn = document.createElement('p');
+            warn.className = 'error';
+            warn.style.padding = '12px';
+            warn.textContent = this.txt.noTask;
+            box.appendChild(warn);
+            document.getElementById('evaluate-btn').disabled = true;
+            return;
+        }
+        const statement = document.createElement('div');
+        statement.style.whiteSpace = 'pre-wrap';
+        statement.textContent = task.enunciado;
+        box.appendChild(statement);
     },
 
     // Waiting box: message, elapsed time and a tip. Built with textContent (no HTML from the dictionary).
@@ -243,7 +280,9 @@ const EvaluatorEngine = {
 
                 const res = JSON.parse(rawText.substring(start, end));
                 // error_code 'ai_timeout': the evaluator gave up waiting for the AI (api_timeout); show the clear text
-                const failure = res.error_code === 'ai_timeout' ? this.txt.timeoutError : this.txt.serverError + res.error;
+                const failure = res.error_code === 'ai_timeout' ? this.txt.timeoutError
+                              : res.error_code === 'no_task' ? this.txt.noTask
+                              : this.txt.serverError + res.error;
                 this.showFeedback(res.success ? res.feedback : failure, res.success);
                 if (res.success) {
                     this.sendCorrectionToLms({
@@ -281,7 +320,7 @@ const EvaluatorEngine = {
 
     setLoading(isLoading) {
         const btn = document.getElementById('evaluate-btn');
-        btn.disabled = isLoading;
+        btn.disabled = isLoading || !!this.taskMissing;
         btn.innerText = isLoading ? this.txt.evaluatingBtn : this.txt.evaluateBtn;
         document.getElementById('loading').style.display = isLoading ? 'block' : 'none';
         if (isLoading) this.startWaitTimer(); else this.stopWaitTimer();
