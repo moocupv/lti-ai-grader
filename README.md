@@ -309,6 +309,37 @@ Behaviour worth knowing:
 
 ---
 
+## 6.3 LTI launch signature and the course/activity in the logs
+
+**Signature.** Every LTI 1.1 launch is signed (OAuth 1.0, HMAC-SHA1) with the secret shared with the LMS.
+`lti-receiver.py` can check it, which is what proves that the course, the role and any `custom_*` field
+really come from the LMS. Settings at the top of `lti-receiver.py`:
+
+| Setting | Meaning |
+|---|---|
+| `SIGNATURE_MODE` | `'off'` do not check; `'log'` (default) check, write the result to the log and accept; `'enforce'` reject any launch whose signature is not valid |
+| `SIGNATURE_ENFORCE_FOR` | With `'log'`: consumer keys that ARE rejected when invalid, e.g. `['sakai_key']` |
+| `CONSUMER_SECRET_ENV` | consumer key -> variable of `/var/secure/aigrader.env` that holds its secret |
+| `PUBLIC_BASE_URL` | Only if the signed address cannot be rebuilt from the request (e.g. `'https://your.server'`) |
+
+Recommended: leave `'log'` for a few days, look at the result and then enforce it for the consumers that always give `ok`:
+
+```bash
+sudo grep 'event=lti_launch' /var/log/nginx/error.log | grep -o 'sig=[a-z_]*' | sort | uniq -c
+```
+
+`ok` is valid; `bad_signature` is a wrong secret, a changed field or a wrong address (check `PUBLIC_BASE_URL`);
+`unsigned` has no signature; `no_secret`/`unknown_consumer` mean the consumer is not in `CONSUMER_SECRET_ENV`.
+
+**Course and activity in the logs.** Each launch writes one `event=lti_launch` line and every grader event
+(`ai_ok`, `ai_error`, `lms_grade_failed`...) of that session carries:
+`consumer`, `lms` (instance guid), `ctx` / `ctx_title` (course), `link` / `link_title` (activity).
+Names, e-mails, user ids and student texts are never logged.
+
+```bash
+sudo grep 'event=ai_ok' /var/log/nginx/error.log | grep 'ctx=ESP_0_3701'
+```
+
 ## 7. Recommended Deployment from a Local Git Checkout
 
 For production, keep a local checkout of this repository outside the web root, for example:

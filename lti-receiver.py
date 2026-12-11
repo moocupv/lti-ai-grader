@@ -10,7 +10,11 @@ import time
 import random
 import string
 import traceback
-from urllib.parse import parse_qs
+import base64
+import hashlib
+import hmac
+import urllib.parse
+from urllib.parse import parse_qs, parse_qsl
 
 # ⚙️ GLOBAL CONFIGURATION
 DEBUG = False
@@ -26,6 +30,26 @@ ALLOWED_ORIGINS = [
     'https://youropenedx.com',
     'https://studio.youropenedx.com'
 ]
+
+# 🔐 LAUNCH SIGNATURE (OAuth 1.0 / HMAC-SHA1, the signature every LTI 1.1 launch carries)
+# SIGNATURE_MODE: "off"     = do not check
+#                 "log"     = check and write the result to the error log, accept the launch anyway (try this first)
+#                 "enforce" = reject launches whose signature is missing or wrong
+# SIGNATURE_ENFORCE_FOR: with "log", consumer keys whose launches ARE rejected when the signature is not valid
+#                 (e.g. ['sakai_key'] once the log shows sig=ok for all its launches). Others are only logged.
+SIGNATURE_MODE = 'log'
+SIGNATURE_ENFORCE_FOR = []
+ENV_FILE = '/var/secure/aigrader.env'
+# consumer key  ->  name of the variable in ENV_FILE that holds its secret (same ones the graders use)
+CONSUMER_SECRET_ENV = {
+    'openedx_key': 'LTI_OPENEDX_SECRET',
+    'moodle_key': 'LTI_MOODLE_SECRET',
+    'sakai_key': 'LTI_SAKAI_SECRET',
+}
+# Public address used to sign, if the server cannot work it out (e.g. 'https://groq.cc.upv.es'). Empty = from the request.
+PUBLIC_BASE_URL = ''
+# Seconds of difference accepted between oauth_timestamp and the server clock.
+SIGNATURE_MAX_SKEW = 900
 
 if DEBUG:
     # (cgitb was removed in Python 3.13) Tracebacks go to the web server's error log, never to the browser.
@@ -86,16 +110,23 @@ def save_session(token, lti_params):
         return False
 
 MAX_POST_BYTES = 1_000_000
+_RAW_BODY = None
+
+def read_raw_body():
+    """The POST body as text. stdin can only be read once, so it is kept for the signature check."""
+    global _RAW_BODY
+    if _RAW_BODY is None:
+        try:
+            length = min(int(os.environ.get('CONTENT_LENGTH') or 0), MAX_POST_BYTES)
+        except ValueError:
+            length = 0
+        _RAW_BODY = sys.stdin.buffer.read(length).decode('utf-8', errors='replace') if length > 0 else ''
+    return _RAW_BODY
 
 def read_post_form():
     """Fields of an application/x-www-form-urlencoded POST (what an LTI launch sends), like cgi.FieldStorage did."""
-    try:
-        length = min(int(os.environ.get('CONTENT_LENGTH') or 0), MAX_POST_BYTES)
-    except ValueError:
-        length = 0
-    if length <= 0:
-        return {}
-    return parse_qs(sys.stdin.buffer.read(length).decode('utf-8', errors='replace'))
+    body = read_raw_body()
+    return parse_qs(body) if body else {}
 
 def get_all_params():
     query = parse_qs(os.environ['QUERY_STRING']) if os.environ.get('QUERY_STRING') else {}
@@ -105,6 +136,86 @@ def get_all_params():
         for key, values in read_post_form().items():
             fields[key] = values + query.get(key, [])
     return {key: values[0] if len(values) == 1 else values for key, values in fields.items()}
+
+def load_secrets():
+    """{consumer key: secret} from ENV_FILE (only the variables named in CONSUMER_SECRET_ENV)."""
+    values = {}
+    try:
+        with open(ENV_FILE, 'r') as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith('#') and '=' in line:
+                    key, value = line.split('=', 1)
+                    values[key.strip()] = value.strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return {ck: values.get(var) or os.environ.get(var, '') for ck, var in CONSUMER_SECRET_ENV.items()}
+
+def _enc(value):
+    return urllib.parse.quote(str(value), safe='~')
+
+def launch_url():
+    """URL the LMS signed: public scheme+host plus the path of the request (without the query string)."""
+    path = (os.environ.get('REQUEST_URI') or '').split('?', 1)[0] or os.environ.get('SCRIPT_NAME', '')
+    if PUBLIC_BASE_URL:
+        return PUBLIC_BASE_URL.rstrip('/') + path
+    proto = os.environ.get('HTTP_X_FORWARDED_PROTO', '').split(',')[0].strip().lower()
+    scheme = proto or ('https' if os.environ.get('HTTPS', '').lower() in ('on', '1') else 'http')
+    host = os.environ.get('HTTP_HOST') or os.environ.get('SERVER_NAME', 'localhost')
+    return f"{scheme}://{host}{path}"
+
+def check_launch_signature(secrets=None, now=None):
+    """Returns (status, consumer_key). status: ok | unsigned | unknown_consumer | no_secret | bad_signature | bad_timestamp.
+
+    The signature covers the method, the URL and EVERY parameter (the query string and the POST body, blank
+    values included), so it also protects whatever the LMS sends in custom_* fields.
+    """
+    if os.environ.get('REQUEST_METHOD') != 'POST':
+        return 'unsigned', None
+    pairs = parse_qsl(read_raw_body(), keep_blank_values=True)
+    pairs += parse_qsl(os.environ.get('QUERY_STRING', ''), keep_blank_values=True)
+    fields = dict(pairs)
+    provided = fields.get('oauth_signature')
+    consumer = fields.get('oauth_consumer_key')
+    if not provided or not consumer:
+        return 'unsigned', consumer
+    if fields.get('oauth_signature_method', 'HMAC-SHA1').upper() != 'HMAC-SHA1':
+        return 'bad_signature', consumer
+    if consumer not in CONSUMER_SECRET_ENV:
+        return 'unknown_consumer', consumer
+    secret = (secrets if secrets is not None else load_secrets()).get(consumer, '')
+    if not secret:
+        return 'no_secret', consumer
+    try:
+        if abs((now if now is not None else time.time()) - int(fields.get('oauth_timestamp', '0'))) > SIGNATURE_MAX_SKEW:
+            return 'bad_timestamp', consumer
+    except ValueError:
+        return 'bad_timestamp', consumer
+    encoded = sorted((_enc(k), _enc(v)) for k, v in pairs if k != 'oauth_signature')
+    normalized = '&'.join(f"{k}={v}" for k, v in encoded)
+    base = '&'.join(['POST', _enc(launch_url()), _enc(normalized)])
+    key = (_enc(secret) + '&').encode('utf-8')
+    expected = base64.b64encode(hmac.new(key, base.encode('utf-8'), hashlib.sha1).digest()).decode('ascii')
+    return ('ok' if hmac.compare_digest(expected, provided) else 'bad_signature'), consumer
+
+def log_launch(status, params):
+    """One line for the monitoring/diagnosis, like aigrader.py's log_event. No names, e-mails or ids of people."""
+    try:
+        fields = [('sig', status), ('mode', SIGNATURE_MODE), ('consumer', params.get('oauth_consumer_key')),
+                  ('lms', params.get('tool_consumer_instance_guid')), ('ctx', params.get('context_id')),
+                  ('ctx_title', params.get('context_title')), ('link', params.get('resource_link_id')),
+                  ('link_title', params.get('resource_link_title')),
+                  ('role', 'instructor' if 'instructor' in str(params.get('roles', '')).lower() else None),
+                  ('url', launch_url() if status == 'bad_signature' else None)]
+        parts = ["[lti-ai-grader]", "event=lti_launch", "ts=" + time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                 "script=lti-receiver.py"]
+        for key, value in fields:
+            if value:
+                parts.append(f"{key}=" + urllib.parse.quote(' '.join(str(value).split())[:300], safe="._-:/,"))
+        sys.stderr.write(" ".join(parts) + "\n")
+        sys.stderr.flush()
+    except Exception:
+        pass
 
 def validate_origin():
     referer = os.environ.get('HTTP_REFERER', '')
@@ -151,6 +262,14 @@ def main():
     if method == 'GET' and not os.environ.get('QUERY_STRING'):
         print(f"<!DOCTYPE html><html><head><title>Activo</title></head><body><h1>✅ Receptor LTI Activo</h1><p>Destino: {redirect_target}</p></body></html>")
         return
+
+    if method == 'POST' and SIGNATURE_MODE != 'off':
+        sig_status, _ = check_launch_signature()
+        log_launch(sig_status, params)
+        enforced = SIGNATURE_MODE == 'enforce' or params.get('oauth_consumer_key') in SIGNATURE_ENFORCE_FOR
+        if enforced and sig_status != 'ok':
+            print("<html><body><h1>403 Forbidden</h1><p>Invalid LTI signature.</p></body></html>")
+            return
 
     validation = validate_lti(params)
     token = generate_token()

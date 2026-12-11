@@ -39,6 +39,23 @@ def _clean_for_log(text):
     text = re.sub(r"(?i)bearer\s+\S+", "Bearer ***", text)
     return re.sub(r"\s+", " ", text).strip()
 
+# Where the request comes from (course and activity in the LMS). Filled once the LTI session is read; every
+# line written afterwards carries it. Only identifiers of the course/activity: never names or e-mails of
+# people and never the student's text.
+_LOG_CONTEXT = {}
+_LOG_CONTEXT_FIELDS = (("consumer", "oauth_consumer_key"), ("lms", "tool_consumer_instance_guid"),
+                       ("ctx", "context_id"), ("ctx_title", "context_title"),
+                       ("link", "resource_link_id"), ("link_title", "resource_link_title"))
+
+def set_log_context(lti_params):
+    """Remember course/activity data from the LTI launch so log_event adds it to each line."""
+    _LOG_CONTEXT.clear()
+    if isinstance(lti_params, dict):
+        for log_key, param in _LOG_CONTEXT_FIELDS:
+            value = lti_params.get(param)
+            if isinstance(value, str) and value.strip():
+                _LOG_CONTEXT[log_key] = value
+
 def log_event(event, **fields):
     """Write ONE line per notable event to stderr, for the monitoring scripts.
 
@@ -51,7 +68,7 @@ def log_event(event, **fields):
         parts = ["[lti-ai-grader]", f"event={event}",
                  "ts=" + time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                  "script=" + os.path.basename(sys.argv[0])]
-        for key, value in fields.items():
+        for key, value in {**_LOG_CONTEXT, **fields}.items():
             if value is None or value == "":
                 continue
             parts.append(f"{key}=" + urllib.parse.quote(_clean_for_log(value)[:300], safe="._-:/,"))
@@ -410,6 +427,7 @@ def run(config):
             return
 
         lti_params, session_found = load_lti_session(session_token, config)
+        set_log_context(lti_params)
 
         result = call_ai_api(student_input, config)
 

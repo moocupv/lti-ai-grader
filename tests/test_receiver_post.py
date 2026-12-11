@@ -34,6 +34,7 @@ class ReceiverPostTest(unittest.TestCase):
         os.environ.update(REQUEST_METHOD=method, QUERY_STRING=query,
                           CONTENT_LENGTH=str(len(body)) if length is None else length)
         sys.stdin = io.TextIOWrapper(io.BytesIO(body), encoding="utf-8")
+        self.r._RAW_BODY = None        # one request per process in CGI; tests reuse the module
         return self.r.get_all_params()
 
     def test_lti_launch_post_with_special_characters(self):
