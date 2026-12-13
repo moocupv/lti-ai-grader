@@ -56,6 +56,14 @@ def set_log_context(lti_params):
             if isinstance(value, str) and value.strip():
                 _LOG_CONTEXT[log_key] = value
 
+# Order of the fields in a line. The web server cuts each CGI stderr message when it is long (the cut falls in
+# the middle of the line), so what the monitoring needs most goes first and the long, least useful fields
+# (the course and activity titles, percent-encoded) go last. Fields not listed come before the titles.
+_LOG_FIELD_ORDER = ("ctx", "link", "reason", "tarea", "kind", "code", "ms", "detail", "provider", "model",
+                    "consumer", "lms")
+_LOG_LAST = ("ctx_title", "link_title")
+_LOG_MAX_LEN = {"detail": 90}
+
 def log_event(event, **fields):
     """Write ONE line per notable event to stderr, for the monitoring scripts.
 
@@ -68,10 +76,16 @@ def log_event(event, **fields):
         parts = ["[lti-ai-grader]", f"event={event}",
                  "ts=" + time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                  "script=" + os.path.basename(sys.argv[0])]
-        for key, value in {**_LOG_CONTEXT, **fields}.items():
+        merged = {**_LOG_CONTEXT, **fields}
+        first = [k for k in _LOG_FIELD_ORDER if k in merged]
+        last = [k for k in _LOG_LAST if k in merged]
+        middle = [k for k in merged if k not in first and k not in last]
+        for key in first + middle + last:
+            value = merged[key]
             if value is None or value == "":
                 continue
-            parts.append(f"{key}=" + urllib.parse.quote(_clean_for_log(value)[:300], safe="._-:/,"))
+            parts.append(f"{key}=" + urllib.parse.quote(_clean_for_log(value)[:_LOG_MAX_LEN.get(key, 300)],
+                                                        safe="._-:/,"))
         sys.stderr.write(" ".join(parts) + "\n")
         sys.stderr.flush()
     except Exception:
