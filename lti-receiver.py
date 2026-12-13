@@ -293,7 +293,8 @@ def task_for_launch(params, sig_status):
     name, task = store.find_task(params, sig_status)
     if not task:
         return {'name': name, 'missing': True}
-    return {'name': name, 'enunciado': task.get('enunciado', '')}
+    lang = task.get('lang', '')
+    return {'name': name, 'enunciado': task.get('enunciado', ''), 'lang': lang if lang in store.LANGS else ''}
 
 def note_activity(params, sig_status):
     """Remember that this activity opened the evaluator (verified launches to TASK_PAGES only)."""
@@ -301,6 +302,30 @@ def note_activity(params, sig_status):
         return
     store.record_link(params.get('context_id'), params.get('resource_link_id'), params.get('resource_link_title'),
                       not store.is_teacher(params.get('roles')), params.get('custom_tarea'))
+
+# Texts of the intermediate page shown for a moment while the session is created, in the three languages
+STATUS_TEXT = {
+    'es': {'lti': '✅ Sesión LTI creada', 'partial': '⚠️ Sesión parcial creada', 'standalone': '❌ Modo independiente',
+           'loading': 'Cargando actividad...'},
+    'en': {'lti': '✅ LTI session created', 'partial': '⚠️ Partial session created', 'standalone': '❌ Standalone mode',
+           'loading': 'Loading activity...'},
+    'va': {'lti': '✅ Sessió LTI creada', 'partial': '⚠️ Sessió parcial creada', 'standalone': '❌ Mode independent',
+           'loading': 'Carregant activitat...'},
+}
+
+def page_language(task=None, accept_language=None):
+    """es / en / va: the language the teacher chose for the evaluation, else the browser's (Accept-Language), else en."""
+    if isinstance(task, dict) and task.get('lang') in STATUS_TEXT:
+        return task['lang']
+    if accept_language is None:
+        accept_language = os.environ.get('HTTP_ACCEPT_LANGUAGE', '')
+    for part in accept_language.split(','):
+        code = part.split(';')[0].strip().lower().split('-')[0]
+        if code == 'ca':
+            code = 'va'
+        if code in STATUS_TEXT:
+            return code
+    return 'en'
 
 def send_headers(allowed_origin, status=None):
     if status:
@@ -377,21 +402,25 @@ def main():
     
     if validation['is_valid']:
         save_session(token, params, sig_status)
-        status_class, msg, delay, mode = 'success', '✅ LTI Session created', 1500, 'lti'
+        status_class, status_key, delay, mode = 'success', 'lti', 1500, 'lti'
     elif validation['total'] > 0:
         save_session(token, params, sig_status)
-        status_class, msg, delay, mode = 'warning', '⚠️ Partial session created', 2000, 'partial'
+        status_class, status_key, delay, mode = 'warning', 'partial', 2000, 'partial'
     else:
-        status_class, msg, delay, mode = 'error', '❌ Standalone mode', 2000, 'standalone'
+        status_class, status_key, delay, mode = 'error', 'standalone', 2000, 'standalone'
         token = None
 
     debug_css = "" if DEBUG else ".origin-debug { display: none; }"
-    task_js = js_json(task_for_launch(params, sig_status) if token else None)
+    task = task_for_launch(params, sig_status) if token else None
+    task_js = js_json(task)
+    texts = STATUS_TEXT[page_language(task)]
+    msg = texts[status_key]
+    html_lang = {'va': 'ca'}.get(page_language(task), page_language(task))
     if token:
         note_activity(params, sig_status)
 
     print(f"""<!DOCTYPE html>
-<html>
+<html lang="{html_lang}">
 <head>
     <meta charset="utf-8">
     <style>
@@ -405,7 +434,7 @@ def main():
 <body>
     <div class="status-box">
         <h2 class="{status_class}">{msg}</h2>
-        <p>Cargando actividad...</p>
+        <p>{texts['loading']}</p>
         <div class="origin-debug">Ref: {referer} | IP: {remote_addr}</div>
     </div>
 

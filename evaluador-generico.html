@@ -9,8 +9,9 @@
         // configurator and named in the activity (custom parameter  tarea=nombre).
         // The statement reaches this page through the session; the rubric stays on the server.
         const CONFIG = {
-            title: "Evaluador",
-            lang: 'es',
+            title: "",                          // empty = the dictionary's generic title, in the page language
+            // lang: not set: the language is the one the teacher chose for the evaluation in the configurator,
+            // or the browser's if the teacher chose "automatic".
             taskHTML: ``,                       // the statement of the task is added below it
             initialValue: "",
             placeholder: "Escribe aquí tu respuesta...",

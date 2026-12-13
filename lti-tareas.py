@@ -2,7 +2,7 @@
 # lti-tareas.py  -  API of the teachers' configurator (configurador.html).
 #
 # POST (JSON):  {"action": "list" | "get" | "save" | "delete" | "links" | "assign", "token": "<session>",
-#                "name": "...", "enunciado": "...", "rubrica": "...", "link": "content:N"}
+#                "name": "...", "enunciado": "...", "rubrica": "...", "lang": "" | "es" | "en" | "va", "link": "content:N"}
 #   links   the activities of the course that have opened the evaluator (and the task assigned to each one)
 #   assign  {"link": "content:N", "name": "task" | null}  says which task an activity uses
 #
@@ -65,10 +65,10 @@ def handle(data, session_dir=None, tareas_dir=None):
         if not task:
             return 404, {'success': False, 'error': 'not_found'}
         return 200, {'success': True, 'name': name, 'enunciado': task.get('enunciado', ''),
-                     'rubrica': task.get('rubrica', ''), 'usage': store.usage(ctx, name, tareas_dir)}
+                     'rubrica': task.get('rubrica', ''), 'lang': task.get('lang', ''), 'usage': store.usage(ctx, name, tareas_dir)}
     if action == 'save':
         ok, reason = store.save(ctx, name, data.get('enunciado'), data.get('rubrica'), tareas_dir,
-                                context_title=params.get('context_title'))
+                                context_title=params.get('context_title'), lang=data.get('lang') or '')
         if not ok:
             return 400, {'success': False, 'error': reason}
         log_event("task_saved", name=name, **ctx_log)          # never the texts

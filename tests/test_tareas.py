@@ -97,6 +97,15 @@ class StoreTest(Base):
         self.assertFalse(store.delete("A", "t", self.tareas))
         self.assertEqual(store.assign("A", "content:1", None, self.tareas), (True, None))
 
+    def test_page_language_is_stored_validated_and_sent_to_the_student(self):
+        self.assertEqual(store.save("A", "t", "e", "r", self.tareas, lang="va"), (True, None))
+        self.assertEqual(store.load("A", "t", self.tareas)["lang"], "va")
+        self.assertEqual(store.list_for_context("A", self.tareas)[0]["lang"], "va")
+        self.assertEqual(store.save("A", "t", "e", "r", self.tareas, lang="fr"), (False, "bad_lang"))
+        self.assertEqual(store.load("A", "t", self.tareas)["lang"], "va")                  # a bad save changes nothing
+        self.assertEqual(store.save("A", "u", "e", "r", self.tareas), (True, None))        # default: the browser's language
+        self.assertEqual(store.load("A", "u", self.tareas)["lang"], "")
+
     def test_registry_does_not_grow_without_limit(self):
         for i in range(store.MAX_LINKS_PER_COURSE + 20):
             store.record_link("A", f"content:{i}", "x", True, base=self.tareas)
@@ -199,6 +208,13 @@ class ApiTest(Base):
         self.assertEqual(self.call("s", action="assign", link="content:1", name="ex")[0], 403)
         self.assertEqual(self.call("s", action="links")[0], 403)
 
+    def test_page_language_through_the_api(self):
+        self.session("t1")
+        self.assertEqual(self.call("t1", action="save", name="ex", enunciado="E", rubrica="R", lang="en")[0], 200)
+        self.assertEqual(self.call("t1", action="get", name="ex")[1]["lang"], "en")
+        status, payload, _ = self.call("t1", action="save", name="ex", enunciado="E", rubrica="R", lang="klingon")
+        self.assertEqual((status, payload["error"]), (400, "bad_lang"))
+
     def test_bad_input_and_log_has_no_texts(self):
         self.session("t1")
         self.assertEqual(self.call("t1", action="save", name="../x", enunciado="E", rubrica="R")[1]["error"], "bad_name")
@@ -251,7 +267,9 @@ class ReceiverTest(Base):
         params = {"context_id": "ESP_0_3701", "custom_tarea": "ex1", "roles": LEARNER,
                   "resource_link_id": "content:9995", "resource_link_title": "Examen"}
         task = self.r.task_for_launch(params, "ok")
-        self.assertEqual(task, {"name": "ex1", "enunciado": "Escribe 200 palabras"})
+        self.assertEqual(task, {"name": "ex1", "enunciado": "Escribe 200 palabras", "lang": ""})
+        store.save("ESP_0_3701", "ex1", "Escribe 200 palabras", "RUBRICA-SECRETA", self.tareas, lang="va")
+        self.assertEqual(self.r.task_for_launch(params, "ok")["lang"], "va")
         self.assertNotIn("RUBRICA-SECRETA", self.r.js_json(task))
         self.assertEqual(self.r.task_for_launch(dict(params, custom_tarea="otra"), "ok"), {"name": "otra", "missing": True})
 
@@ -265,6 +283,17 @@ class ReceiverTest(Base):
         self.r.note_activity(dict(params, roles=TEACHER), "ok")
         (row,) = store.links("ESP_0_3701", self.tareas)
         self.assertEqual((row["link"], row["title"], row["n"]), ("content:9995", "Examen", 1))   # teacher launch does not count
+    def test_intermediate_page_language(self):
+        pl = self.r.page_language
+        self.assertEqual(pl({"lang": "va"}, "en-GB,en;q=0.9"), "va")                 # the teacher's choice wins
+        self.assertEqual(pl({"lang": ""}, "es-ES,es;q=0.9"), "es")                   # automatic: the browser's language
+        self.assertEqual(pl(None, "ca-ES,ca;q=0.9,es;q=0.8"), "va")                  # Catalan browsers get Valencian
+        self.assertEqual(pl(None, "fr-FR,fr;q=0.9,en;q=0.5"), "en")                  # first supported language, in order
+        self.assertEqual(pl(None, ""), "en")
+        self.assertEqual(pl({"lang": "xx"}, "es"), "es")                             # an unknown value is ignored
+        for lang, texts in self.r.STATUS_TEXT.items():
+            self.assertEqual(set(texts), {"lti", "partial", "standalone", "loading"}, lang)
+
     def test_unverified_launch_gets_no_task(self):
         store.save("ESP_0_3701", "ex1", "E", "R", self.tareas)
         params = {"context_id": "ESP_0_3701", "custom_tarea": "ex1"}
@@ -512,10 +541,17 @@ class LaunchEndToEndTest(Base):
         self.assertTrue(out.startswith("Status: 403 Forbidden"))
         self.assertIn("teachers only", out)
 
+    def test_intermediate_page_is_shown_in_the_language_of_the_evaluation(self):
+        store.save("ESP_0_3701", "ex1", "Enunciat", "R", self.tareas, lang="va")
+        out, _ = self.launch(self.FIELDS)
+        self.assertIn('<html lang="ca">', out)
+        self.assertIn("Sessió LTI creada", out)
+        self.assertIn("Carregant activitat...", out)
+
     def test_old_launches_without_tarea_still_work(self):
         out, err = self.launch([f for f in self.FIELDS if f[0] != "custom_tarea"], target="/B2-writing-correction-LTI.html")
         self.assertFalse(out.startswith("Status: 403"))
-        self.assertIn("LTI Session created", out)
+        self.assertIn("LTI session created", out)
 
     def test_configurator_flow_end_to_end(self):
         """Teacher launches the configurator, saves a task through the API, a student's launch then gets it."""

@@ -23,6 +23,7 @@ const EvaluatorEngine = {
             serverError: "Server Error: ",
 			emptySubmissionError: "ERROR: No response provided. Please write your task before submitting.\n\nGrade: 0 / 10",
 			invalidResponseError: "The AI model did not return a valid response. Please resubmit your answer as it may be a one-off error.",
+            genericTitle: "Evaluator",
             noTask: "This activity has no statement or correction assigned yet. If your teacher has already set it up, please open it again from the course.",
             practiceNotice: "ℹ️ <strong>Practice mode:</strong> this attempt does not count for your grade."
         },
@@ -43,6 +44,7 @@ const EvaluatorEngine = {
             serverError: "Error del servidor: ",
 			emptySubmissionError: "ERROR: No has escrito ninguna respuesta. Por favor, realiza la tarea antes de enviar.\n\nNota: 0 / 10",
 		    invalidResponseError: "El modelo de inteligencia artificial no ha devuelto una respuesta válida. Vuelve a enviar tu respuesta, puede ser un fallo puntual.",
+            genericTitle: "Evaluador",
             noTask: "Esta actividad todavía no tiene enunciado ni corrección asignados. Si tu profesor ya la ha configurado, vuelve a abrirla desde el curso.",
             practiceNotice: "ℹ️ <strong>Modo práctica:</strong> este intento no cuenta para tu nota."
 	    },
@@ -63,6 +65,7 @@ const EvaluatorEngine = {
             serverError: "Error del servidor: ",
 			emptySubmissionError: "ERROR: No has escrit cap resposta. Per favor, realitza la tasca abans d'enviar.\n\nNota: 0 / 10",
 			invalidResponseError: "El model d'intel·ligència artificial no ha retornat una resposta vàlida. Torna a enviar la teua resposta, pot ser una fallada puntual.",
+            genericTitle: "Avaluador",
             noTask: "Esta activitat encara no té enunciat ni correcció assignats. Si el teu professor ja l'ha configurada, torna a obrir-la des del curs.",
             practiceNotice: "ℹ️ <strong>Mode pràctica:</strong> este intent no compta per a la teua nota."
         }
@@ -121,14 +124,20 @@ const EvaluatorEngine = {
         if (!root) return;
         root.innerHTML = this.getTemplate();
 
-        // 2. Language detection
-        const browserLang = navigator.language.split('-')[0];
-        this.lang = CONFIG.lang || (this.i18n[browserLang] ? browserLang : 'en');
-        this.txt = this.i18n[this.lang];
-
-        // 3. Token capture (URL > SessionStorage > LocalStorage)
+        // 2. Token capture (URL > SessionStorage > LocalStorage)
         const urlParams = new URLSearchParams(window.location.search);
         this.token = urlParams.get('token') || sessionStorage.getItem('lti_session_token') || localStorage.getItem('lti_session_token');
+
+        // 3. Language detection: the page's CONFIG.lang, else (generic evaluator) the one the teacher chose for the
+        // evaluation, else the browser's
+        const browserLang = navigator.language.split('-')[0];
+        let taskLang = '';
+        if (CONFIG.taskFromSession) {
+            try { taskLang = (JSON.parse(sessionStorage.getItem('lti_task_' + this.token) || 'null') || {}).lang || ''; } catch (e) { taskLang = ''; }
+        }
+        this.lang = CONFIG.lang || (this.i18n[taskLang] ? taskLang : '') || (this.i18n[browserLang] ? browserLang : 'en');
+        this.txt = this.i18n[this.lang];
+        document.documentElement.lang = this.lang === 'va' ? 'ca' : this.lang;
 
         const mode = urlParams.get('mode') || localStorage.getItem('lti_mode') || 'standalone';
         this.isLTI = (mode === 'lti' && !!this.token);
@@ -148,7 +157,7 @@ const EvaluatorEngine = {
     },
 
     renderUI() {
-        document.getElementById('ui-title').innerText = CONFIG.title;
+        document.getElementById('ui-title').innerText = CONFIG.title || this.txt.genericTitle;
         document.getElementById('task-html').innerHTML = CONFIG.taskHTML;
         this.applySessionTask();
         document.getElementById('ui-label-input').innerText = this.txt.labelInput;

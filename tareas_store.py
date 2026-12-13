@@ -33,6 +33,8 @@ NAME_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$')
 MAX_ENUNCIADO = 20000
 MAX_RUBRICA = 40000
 MAX_LINKS_PER_COURSE = 500
+# Language of the student's page for the task: '' = the browser's language.
+LANGS = ('', 'es', 'en', 'va')
 
 TEACHER_ROLES = ('instructor', 'administrator', 'contentdeveloper', 'teachingassistant')
 
@@ -95,13 +97,16 @@ def load(context_id, name, base=None):
     return data
 
 
-def save(context_id, name, enunciado, rubrica, base=None, context_title=None):
+def save(context_id, name, enunciado, rubrica, base=None, context_title=None, lang=''):
     """Create or replace a task. Returns (True, None) or (False, reason)."""
     if not context_id:
         return False, 'no_context'
     if not valid_name(name):
         return False, 'bad_name'
     enunciado, rubrica = str(enunciado or ''), str(rubrica or '')
+    lang = lang or ''
+    if lang not in LANGS:
+        return False, 'bad_lang'
     if len(enunciado) > MAX_ENUNCIADO:
         return False, 'enunciado_too_long'
     if len(rubrica) > MAX_RUBRICA:
@@ -109,7 +114,7 @@ def save(context_id, name, enunciado, rubrica, base=None, context_title=None):
     try:
         _atomic_write(_path(context_id, name, base),
                       {'context_id': context_id, 'context_title': context_title or '', 'name': name,
-                       'enunciado': enunciado, 'rubrica': rubrica, 'updated': int(time.time())})
+                       'enunciado': enunciado, 'rubrica': rubrica, 'lang': lang, 'updated': int(time.time())})
         return True, None
     except OSError:
         return False, 'write_error'
@@ -158,6 +163,7 @@ def list_for_context(context_id, base=None):
         if isinstance(data, dict) and data.get('context_id') == context_id and valid_name(data.get('name')):
             found.append({'name': data['name'], 'updated': data.get('updated', 0),
                           'activities': len(usage(context_id, data['name'], base)),
+                          'lang': data.get('lang', '') if data.get('lang', '') in LANGS else '',
                           'enunciado_chars': len(data.get('enunciado', '')),
                           'rubrica_chars': len(data.get('rubrica', ''))})
     return sorted(found, key=lambda t: t['name'].lower())

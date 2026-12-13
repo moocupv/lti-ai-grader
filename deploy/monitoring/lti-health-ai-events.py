@@ -125,6 +125,60 @@ def normalize_detail(text):
     return re.sub(r"\d{6,}", "#", text)
 
 
+MAX_ACTIVITY_ROWS = 40
+
+
+def print_by_activity(events):
+    """Corrections per LMS course and activity, with the evaluation (task) each activity used.
+
+    Needs the course and activity fields that aigrader.py adds to every event (ctx, link). With the
+    generic evaluator all activities share one script, so this is the table that tells them apart.
+    """
+    rows = defaultdict(lambda: {"ok": 0, "err": 0, "no_task": 0, "tarea": "", "when": None,
+                                "ctx_title": "", "link_title": ""})
+    for e in events:
+        kind = {"ai_ok": "ok", "ai_error": "err", "no_task": "no_task", "task_used": "task"}.get(e["event"])
+        if not kind or not e.get("ctx"):
+            continue
+        row = rows[(e["ctx"], e.get("link", "?"))]
+        if kind != "task":
+            row[kind] += 1
+        elif e.get("tarea") and (row["when"] is None or e["_dt"] >= row["when"]):
+            row["tarea"], row["when"] = e["tarea"], e["_dt"]
+        row["ctx_title"] = e.get("ctx_title") or row["ctx_title"]
+        row["link_title"] = e.get("link_title") or row["link_title"]
+    rows = {k: v for k, v in rows.items() if v["ok"] or v["err"] or v["no_task"]}
+    if not rows:
+        return
+    print()
+    print("BY COURSE AND ACTIVITY")
+    print("----------------------")
+    print(f"{'Course':26} {'Activity':30} {'Evaluation':20} {'OK':>5} {'Err':>5} {'No task':>7}")
+    ordered = sorted(rows.items(), key=lambda kv: (-(kv[1]["ok"] + kv[1]["err"] + kv[1]["no_task"]), kv[0]))
+    for (ctx, link), row in ordered[:MAX_ACTIVITY_ROWS]:
+        course = short(row["ctx_title"] or ctx, 26)
+        activity = short(f"{row['link_title']} [{link}]" if row["link_title"] else link, 30)
+        print(f"{course:26} {activity:30} {short(row['tarea'] or '-', 20):20} "
+              f"{row['ok']:5d} {row['err']:5d} {row['no_task']:7d}")
+    if len(ordered) > MAX_ACTIVITY_ROWS:
+        print(f"... and {len(ordered) - MAX_ACTIVITY_ROWS} more activities")
+
+    by_task = defaultdict(lambda: {"ok": 0, "err": 0, "activities": set()})
+    for (ctx, link), row in rows.items():
+        if row["tarea"]:
+            item = by_task[(row["ctx_title"] or ctx, row["tarea"])]
+            item["ok"] += row["ok"]
+            item["err"] += row["err"]
+            item["activities"].add(link)
+    if by_task:
+        print()
+        print("BY EVALUATION (generic evaluator)")
+        print("---------------------------------")
+        print(f"{'Course':26} {'Evaluation':26} {'Activities':>10} {'OK':>5} {'Err':>5}")
+        for (course, tarea), item in sorted(by_task.items(), key=lambda kv: -(kv[1]["ok"] + kv[1]["err"]))[:MAX_ACTIVITY_ROWS]:
+            print(f"{short(course, 26):26} {short(tarea, 26):26} {len(item['activities']):10d} {item['ok']:5d} {item['err']:5d}")
+
+
 def cmd_report(args):
     start = date.fromisoformat(args.start)
     end = date.fromisoformat(args.end)
@@ -212,6 +266,8 @@ def cmd_report(args):
             total = c["ai_ok"] + c["ai_error"]
             pct = 100.0 * c["ai_error"] / total if total else 0.0
             print(f"{script[:46]:46} {total:6d} {c['ai_ok']:6d} {c['ai_error']:6d} {pct:6.1f}")
+
+    print_by_activity(events)
 
     if end > start:
         by_day = defaultdict(Counter)

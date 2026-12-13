@@ -362,6 +362,8 @@ one generic LTI tool (no parameters) serves every exam.
 5. A student opens the activity: the statement is shown, the correction uses the rubric on the server, and the grade goes back to Sakai. An activity with nothing assigned shows "this activity has no statement or correction assigned yet" and nothing is sent to the AI.
 6. For practice, use a second tool with *return grades* and *create grade columns* **unchecked**: no grade is sent and no error is logged (`event=lms_grade_skipped`).
 
+The **language of the student's page** (Spanish, English or Valencian, or *automatic* = the student's browser language) is chosen for each evaluation in the configurator, next to its name.
+
 Optional: `tarea=name` in the link's custom parameters still works and wins over the assignment (the activity is listed as "set in the link"). Existing graders and Open edX are unaffected.
 
 **Install**
