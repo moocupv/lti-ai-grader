@@ -358,7 +358,7 @@ one generic LTI tool (no parameters) serves every exam.
 1. In the site menu, add the LTI tool `https://yourserver.com/cgi-bin/lti-receiver.py?file=/configurador.html` (same Sakai key and secret). It can be hidden or shown at will: the tasks are stored by course on the server, so they stay, and only a teacher's signed launch opens it.
 2. The teacher opens it (*Configurador de evaluaciones*, so it is not confused with the LMS assignments) and creates an evaluation (`examen-b2`, statement, rubric; the form shows an example statement and rubric to start from). A task can also be **duplicated** (button *Duplicar*): it gives an independent copy, to adapt the statement or rubric of another one.
 3. In each activity (Assignments, Lessons, the menu, a text box), add the LTI link `https://yourserver.com/cgi-bin/lti-receiver.py?file=/evaluador-generico.html`, **with no custom parameters**. Use the same tool for all of them (Sakai gives every link its own `resource_link_id`, `content:N`).
-4. Each activity that is opened (by the teacher, in student view, or by a student) appears in the configurator under *Activities of this course*. The teacher picks the task for each one in a drop-down. Several activities can share one task; renaming a link or a task breaks nothing, because activities are identified by `resource_link_id`.
+4. Each activity that is opened (by the teacher, in student view, or by a student) appears in the configurator under *Activities of this course*. The teacher picks the task for each one in a drop-down. Several activities can share one task; renaming a link or a task breaks nothing, because activities are identified by `resource_link_id`. The activities of a course that no longer exist in Sakai are not detected (Sakai does not tell the tool when a link is deleted): the teacher removes them from the list with the *Quitar* button (the evaluations are not touched; if the activity is opened again it is listed again, unassigned).
 5. A student opens the activity: the statement is shown, the correction uses the rubric on the server, and the grade goes back to Sakai. An activity with nothing assigned shows "this activity has no statement or correction assigned yet" and nothing is sent to the AI.
 6. For practice, use a second tool with *return grades* and *create grade columns* **unchecked**: no grade is sent and no error is logged (`event=lms_grade_skipped`).
 
@@ -528,7 +528,7 @@ Activity                              Launches Corrections    200    429    499 
 /B2-writing-correction-LTI.html            812         226    220      0      3      0      0      0      3      0
 ```
 
-They also include correction counts by `evaluate-*.py` script. Query strings are not copied into reports, so LTI tokens are not retained by the monitoring reports.
+They also include correction counts by `evaluate-*.py` script and, for the generic evaluator (where all activities share one script), the tables **BY COURSE AND ACTIVITY** (course, activity, evaluation used, OK / errors / without evaluation) and **BY EVALUATION**, built from the `ctx`, `link` and `tarea` fields of the events. The usage table above groups by page, so the generic evaluator is one row there. Note: the web server cuts long CGI stderr lines, so `aigrader.py` writes the important fields first (`ctx`, `link`, `kind`, `code`, `detail`) and the titles last. Query strings are not copied into reports, so LTI tokens are not retained by the monitoring reports.
 
 The CSV fields are:
 
