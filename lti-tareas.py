@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # lti-tareas.py  -  API of the teachers' configurator (configurador.html).
 #
-# POST (JSON):  {"action": "list" | "get" | "save" | "delete" | "links" | "assign", "token": "<session>",
+# POST (JSON):  {"action": "list" | "get" | "save" | "delete" | "links" | "assign" | "forget", "token": "<session>",
 #                "name": "...", "enunciado": "...", "rubrica": "...", "lang": "" | "es" | "en" | "va", "link": "content:N"}
 #   links   the activities of the course that have opened the evaluator (and the task assigned to each one)
 #   assign  {"link": "content:N", "name": "task" | null}  says which task an activity uses
+#   forget  {"link": "content:N"}  removes an activity from the list (and its assignment)
 #
 # Who may use it: only a session created by lti-receiver.py from a launch whose OAuth signature was
 # verified ("sig": "ok") and whose role is a teaching role. The course always comes from that session,
@@ -81,6 +82,11 @@ def handle(data, session_dir=None, tareas_dir=None):
         if not ok:
             return (404 if reason in ('not_found', 'unknown_link') else 400), {'success': False, 'error': reason}
         log_event("task_assigned", name=target, link=data.get('link'), **ctx_log)
+        return 200, {'success': True}
+    if action == 'forget':
+        if not store.forget_link(ctx, data.get('link'), tareas_dir):
+            return 404, {'success': False, 'error': 'unknown_link'}
+        log_event("link_forgotten", link=data.get('link'), **ctx_log)
         return 200, {'success': True}
     if action == 'delete':
         if not store.delete(ctx, name, tareas_dir):

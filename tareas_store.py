@@ -239,6 +239,27 @@ def assign(context_id, link_id, name, base=None):
         return False, 'write_error'
 
 
+def forget_link(context_id, link_id, base=None):
+    """The teacher removes an activity from the course's list (e.g. it was deleted in the LMS).
+
+    Only the entry and its assignment go; the evaluations are untouched. If the activity still exists and is opened
+    again it is listed again, with nothing assigned. Returns True if it was there.
+    """
+    if not context_id:
+        return False
+    path = _links_path(context_id, base)
+    try:
+        with _locked(path):
+            data = _read_links(path)
+            if str(link_id) not in data:
+                return False
+            del data[str(link_id)]
+            _atomic_write(path, data)
+        return True
+    except OSError:
+        return False
+
+
 def usage(context_id, name, base=None):
     """The activities that use the task (assigned by the teacher or naming it in the launch), most recent first."""
     return [r for r in links(context_id, base) if name in (r['tarea'], r['param'])]

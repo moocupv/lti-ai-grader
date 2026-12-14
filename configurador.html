@@ -97,7 +97,8 @@
       confirmDelete: (n) => '¿Borrar la evaluación "' + n + '"? Las actividades que la usan dejarán de poder corregir.',
       duplicate: 'Duplicar', duplicated: 'Duplicada. Cambia el nombre y guarda para crear una evaluación independiente con el mismo enunciado y la misma rúbrica.',
       activitiesTitle: 'Actividades de este curso', activitiesHint: 'Aparecen las actividades de Sakai (tareas, menú, contenidos...) que ya han sido abiertas por alguien. Elige qué evaluación usa cada una; varias actividades pueden usar la misma.',
-      colTitle: 'Actividad', colLast: 'Último acceso', colAccesses: 'Accesos de alumnos', colTask: 'Evaluación asignada', noneOption: '— sin asignar —',
+      colTitle: 'Actividad', colLast: 'Último acceso', colAccesses: 'Accesos de alumnos', colTask: 'Evaluación asignada', noneOption: '— sin asignar —', forget: 'Quitar', forgotten: 'Actividad quitada de la lista.',
+      confirmForget: (title, task) => 'Vas a quitar «' + title + '» de la lista.' + (task ? ' Tiene asignada la evaluación "' + task + '"; se perderá esa asignación (la evaluación no se borra).' : '') + ' Si la actividad sigue existiendo en Sakai y alguien la abre, volverá a aparecer sin evaluación asignada. ¿Quitar?',
       viaParam: 'indicada en el enlace (tarea=', assigned: 'Asignada.', unassigned: 'Asignación quitada.',
       pageLangLabel: 'Idioma de la página del alumno', pageLangHint: '(textos de la página donde el alumno escribe y recibe la corrección)', langAuto: 'Automático (el del navegador del alumno)',
       exampleName: 'ejemplo-redaccion', exampleStatement: 'Redacta un texto de entre 150 y 200 palabras en el que describas una experiencia reciente de aprendizaje (un curso, un proyecto o una situación del día a día) y expliques qué aprendiste y cómo piensas aplicarlo.\n\nTen en cuenta: estructura clara (introducción, desarrollo y cierre), ejemplos concretos y un lenguaje cuidado.',
@@ -128,7 +129,8 @@
       confirmDelete: (n) => 'Delete the evaluation "' + n + '"? Activities that use it will no longer be graded.',
       duplicate: 'Duplicate', duplicated: 'Duplicated. Change the name and save to create an independent evaluation with the same statement and rubric.',
       activitiesTitle: 'Activities of this course', activitiesHint: 'These are the Sakai activities (assignments, menu, content...) that someone has already opened. Choose which evaluation each one uses; several activities can use the same evaluation.',
-      colTitle: 'Activity', colLast: 'Last access', colAccesses: 'Student launches', colTask: 'Assigned evaluation', noneOption: '— not assigned —',
+      colTitle: 'Activity', colLast: 'Last access', colAccesses: 'Student launches', colTask: 'Assigned evaluation', noneOption: '— not assigned —', forget: 'Remove', forgotten: 'Activity removed from the list.',
+      confirmForget: (title, task) => 'You are about to remove "' + title + '" from the list.' + (task ? ' It has the evaluation "' + task + '" assigned; that assignment will be lost (the evaluation is not deleted).' : '') + ' If the activity still exists in Sakai and someone opens it, it will be listed again with no evaluation assigned. Remove it?',
       viaParam: 'set in the link (tarea=', assigned: 'Assigned.', unassigned: 'Assignment removed.',
       pageLangLabel: 'Language of the student page', pageLangHint: '(texts of the page where the student writes and gets the correction)', langAuto: 'Automatic (the student\'s browser language)',
       exampleName: 'example-essay', exampleStatement: 'Write a text of 150 to 200 words describing a recent learning experience (a course, a project or an everyday situation) and explaining what you learned and how you plan to apply it.\n\nPlease include a clear structure (introduction, body and conclusion), concrete examples and careful language.',
@@ -159,7 +161,8 @@
       confirmDelete: (n) => 'Voleu esborrar l\'avaluació "' + n + '"? Les activitats que la usen deixaran de poder corregir.',
       duplicate: 'Duplicar', duplicated: 'Duplicada. Canvia el nom i guarda per a crear una avaluació independent amb el mateix enunciat i la mateixa rúbrica.',
       activitiesTitle: 'Activitats d\'este curs', activitiesHint: 'Apareixen les activitats de Sakai (tasques, menú, continguts...) que ja han sigut obertes per algú. Tria quina avaluació usa cadascuna; diverses activitats poden usar la mateixa.',
-      colTitle: 'Activitat', colLast: 'Últim accés', colAccesses: 'Accessos d\'alumnes', colTask: 'Avaluació assignada', noneOption: '— sense assignar —',
+      colTitle: 'Activitat', colLast: 'Últim accés', colAccesses: 'Accessos d\'alumnes', colTask: 'Avaluació assignada', noneOption: '— sense assignar —', forget: 'Llevar', forgotten: 'Activitat llevada de la llista.',
+      confirmForget: (title, task) => 'Aneu a llevar «' + title + '» de la llista.' + (task ? ' Té assignada l\'avaluació "' + task + '"; es perdrà eixa assignació (l\'avaluació no s\'esborra).' : '') + ' Si l\'activitat continua existint a Sakai i algú l\'obri, tornarà a aparéixer sense avaluació assignada. Voleu llevar-la?',
       viaParam: 'indicada a l\'enllaç (tarea=', assigned: 'Assignada.', unassigned: 'Assignació llevada.',
       pageLangLabel: 'Idioma de la pàgina de l\'alumne', pageLangHint: '(textos de la pàgina on l\'alumne escriu i rep la correcció)', langAuto: 'Automàtic (el del navegador de l\'alumne)',
       exampleName: 'exemple-redaccio', exampleStatement: 'Redacta un text d\'entre 150 i 200 paraules en què descriguis una experiència recent d\'aprenentatge (un curs, un projecte o una situació del dia a dia) i expliques què vas aprendre i com penses aplicar-ho.\n\nTingues en compte: estructura clara (introducció, desenvolupament i tancament), exemples concrets i un llenguatge acurat.',
@@ -262,7 +265,7 @@
     if (!lastLinks.length) { $('acts').style.display = 'none'; return; }
     table.style.display = 'table';
     const head = document.createElement('tr');
-    ['colTitle', 'colLast', 'colAccesses', 'colTask'].forEach((k) => { const th = document.createElement('th'); th.textContent = t()[k]; head.appendChild(th); });
+    ['colTitle', 'colLast', 'colAccesses', 'colTask', ''].forEach((k) => { const th = document.createElement('th'); th.textContent = k ? t()[k] : ''; head.appendChild(th); });
     table.appendChild(head);
     lastLinks.forEach((row) => {
       const tr = document.createElement('tr');
@@ -286,7 +289,18 @@
         });
         pick.appendChild(select);
       }
-      [title, last, n, pick].forEach((td) => tr.appendChild(td));
+      const action = document.createElement('td');
+      const remove = document.createElement('button');
+      remove.type = 'button'; remove.className = 'danger'; remove.textContent = t().forget;
+      remove.addEventListener('click', async () => {
+        if (!confirm(t().confirmForget(row.title || row.link, row.tarea || row.param || ''))) return;
+        const data = await call({ action: 'forget', link: row.link });
+        if (!data.success) return fail(data);
+        lastLinks = lastLinks.filter((r) => r.link !== row.link);
+        renderLinks(); show(t().forgotten, true); refresh(current);
+      });
+      action.appendChild(remove);
+      [title, last, n, pick, action].forEach((td) => tr.appendChild(td));
       table.appendChild(tr);
     });
   }

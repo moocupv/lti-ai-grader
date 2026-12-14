@@ -106,6 +106,20 @@ class StoreTest(Base):
         self.assertEqual(store.save("A", "u", "e", "r", self.tareas), (True, None))        # default: the browser's language
         self.assertEqual(store.load("A", "u", self.tareas)["lang"], "")
 
+    def test_forget_an_activity(self):
+        store.save("A", "t", "e", "r", self.tareas)
+        store.record_link("A", "content:1", "Borrada", True, base=self.tareas)
+        store.record_link("A", "content:2", "Viva", True, base=self.tareas)
+        store.assign("A", "content:1", "t", self.tareas)
+        self.assertFalse(store.forget_link("B", "content:1", self.tareas))          # another course cannot
+        self.assertTrue(store.forget_link("A", "content:1", self.tareas))
+        self.assertFalse(store.forget_link("A", "content:1", self.tareas))          # already gone
+        self.assertEqual([r["link"] for r in store.links("A", self.tareas)], ["content:2"])
+        self.assertIsNotNone(store.load("A", "t", self.tareas))                      # the evaluation stays
+        self.assertEqual(store.find_task({"context_id": "A", "resource_link_id": "content:1"}, "ok", self.tareas), (None, None))
+        store.record_link("A", "content:1", "Borrada", True, base=self.tareas)       # opened again: listed, unassigned
+        self.assertEqual([r["tarea"] for r in store.links("A", self.tareas) if r["link"] == "content:1"], [None])
+
     def test_registry_does_not_grow_without_limit(self):
         for i in range(store.MAX_LINKS_PER_COURSE + 20):
             store.record_link("A", f"content:{i}", "x", True, base=self.tareas)
@@ -196,6 +210,16 @@ class ApiTest(Base):
         self.assertEqual(self.call("t1", action="assign", link="content:9995", name=None)[0], 200)      # unassign
         self.assertEqual(self.call("t1", action="assign", link="content:0", name="ex1")[1]["error"], "unknown_link")
         self.assertEqual(self.call("t1", action="assign", link="content:9995", name="ghost")[1]["error"], "not_found")
+
+    def test_teacher_forgets_an_activity(self):
+        self.session("t1"); self.session("s", roles=LEARNER)
+        store.record_link("ESP_0_3701", "content:9", "Vieja", True, base=self.tareas)
+        self.assertEqual(self.call("s", action="forget", link="content:9")[0], 403)
+        status, _, log = self.call("t1", action="forget", link="content:9")
+        self.assertEqual(status, 200)
+        self.assertIn("event=link_forgotten", log)
+        self.assertEqual(self.call("t1", action="forget", link="content:9")[0], 404)
+        self.assertEqual(self.call("t1", action="links")[1]["links"], [])
 
     def test_assignments_are_private_to_the_course_and_to_teachers(self):
         self.session("a", ctx="CURSO_A")
