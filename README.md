@@ -486,6 +486,32 @@ The Python LLM request timeout defaults to 300 seconds (`api_timeout` in the eva
 
 ---
 
+
+### Backup AI provider
+
+If the main AI server is down, every grader (Sakai, Open edX, Moodle, generic) can retry the same correction with a
+second provider: Gemini or another OpenAI-compatible server. It is configured **once** in `/var/secure/aigrader.env`:
+
+```text
+AI_FALLBACK_PROVIDER=google            # google (Gemini) or openai
+AI_FALLBACK_API_KEY=...
+AI_FALLBACK_MODEL=gemini-2.5-flash
+# AI_FALLBACK_API_URL=https://other-server.example.org     # only for an OpenAI-compatible server (not OpenAI itself)
+# AI_FALLBACK_TIMEOUT=120                                  # seconds, default 120
+```
+
+Without these lines nothing changes. A grader can have its own backup with `"fallback": {...}` in its `CONFIG`
+(same keys as the main provider) or turn it off with `"fallback": False`.
+
+The backup is used when the main provider is **down or refuses to serve**: connection errors, 5xx, 402 (no credit),
+429 (rate limit), 401/403 (key) or 404 (model). It is **not** used on timeouts (the main one may only be slow and there
+is no time left before the web server's 300 s) nor on 400/413/422 (the request itself is wrong).
+
+Logs and reports: the main provider's failure is `event=ai_fallback` and the backup's call carries `fallback=1`. In the
+reports, *Provider errors* only counts corrections the student did not get; the line *Main provider failed, backup
+provider tried* and the table *MAIN PROVIDER FAILURES* show the rest. The alert still fires when the main provider is
+down, as a `WARNING` if the backup is serving the students. Grades from two models can differ slightly.
+
 ## 10. Optional Lightweight Production Monitoring
 
 For long-running MOOC installations, the repository includes optional low-overhead monitoring. It tracks evaluator concurrency, socket queues, long-running evaluations, memory/disk/load, Nginx errors, and real LTI usage by activity and evaluator.

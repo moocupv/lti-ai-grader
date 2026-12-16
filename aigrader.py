@@ -59,7 +59,7 @@ def set_log_context(lti_params):
 # Order of the fields in a line. The web server cuts each CGI stderr message when it is long (the cut falls in
 # the middle of the line), so what the monitoring needs most goes first and the long, least useful fields
 # (the course and activity titles, percent-encoded) go last. Fields not listed come before the titles.
-_LOG_FIELD_ORDER = ("ctx", "link", "reason", "tarea", "kind", "code", "ms", "detail", "provider", "model",
+_LOG_FIELD_ORDER = ("ctx", "link", "reason", "tarea", "kind", "code", "ms", "fallback", "detail", "to", "provider", "model",
                     "consumer", "lms")
 _LOG_LAST = ("ctx_title", "link_title")
 _LOG_MAX_LEN = {"detail": 90}
@@ -325,53 +325,116 @@ def _is_timeout(error):
     return "timed out" in str(error).lower()
 
 
-def call_ai_api(student_input, config):
-    provider = config.get("provider", "openai").lower()
+def _build_ai_request(student_input, cfg):
+    """(url, headers, body, provider) for one AI provider: openai (OpenAI or any compatible server) or google."""
+    provider = cfg.get("provider", "openai").lower()
+    if provider == "openai":
+        url = cfg.get("api_url", "https://api.openai.com").rstrip('/')
+        if "/chat/completions" not in url:
+            url += "/v1/chat/completions"
+        headers = {"Content-Type": "application/json", "Authorization": f"Bearer {cfg['api_key']}"}
+        body = {
+            "model": cfg["model_name"],
+            "messages": [
+                {"role": "system", "content": cfg["system_instructions"]},
+                {"role": "user", "content": f"Student Text:\n{student_input}"}
+            ],
+            "temperature": 0.2
+        }
+    else:  # Google
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{cfg['model_name']}:generateContent?key={cfg['api_key']}"
+        headers = {'Content-Type': 'application/json'}
+        body = {"contents": [{"parts": [{"text": f"{cfg['system_instructions']}\n\nStudent Text:\n{student_input}"}]}]}
+    return url, headers, body, provider
+
+def _ai_attempt(student_input, cfg):
+    """One call to one provider. Returns (feedback, None, ms) or (None, exception, ms). Writes no log."""
     started = time.monotonic()
     try:
-        if provider == "openai":
-            url = config.get("api_url", "https://api.openai.com").rstrip('/')
-            if "/chat/completions" not in url:
-                url += "/v1/chat/completions"
-
-            headers = {"Content-Type": "application/json", "Authorization": f"Bearer {config['api_key']}"}
-            body = {
-                "model": config["model_name"],
-                "messages": [
-                    {"role": "system", "content": config["system_instructions"]},
-                    {"role": "user", "content": f"Student Text:\n{student_input}"}
-                ],
-                "temperature": 0.2
-            }
-        else: # Google
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{config['model_name']}:generateContent?key={config['api_key']}"
-            headers = {'Content-Type': 'application/json'}
-            body = {"contents": [{"parts": [{"text": f"{config['system_instructions']}\n\nStudent Text:\n{student_input}"}]}]}
-
+        url, headers, body, provider = _build_ai_request(student_input, cfg)
         req = urllib.request.Request(url, data=json.dumps(body).encode('utf-8'), headers=headers, method='POST')
-        with urllib.request.urlopen(req, timeout=config.get("api_timeout", 300)) as response:
+        with urllib.request.urlopen(req, timeout=cfg.get("api_timeout", 300)) as response:
             res = json.loads(response.read().decode('utf-8'))
-            if provider == "openai":
-                feedback = res['choices'][0]['message']['content']
-            else:
-                feedback = res['candidates'][0]['content']['parts'][0]['text']
-            log_event("ai_ok", provider=provider, model=config.get("model_name"),
-                      ms=int((time.monotonic() - started) * 1000))
-            return {'success': True, 'feedback': feedback}
+        if provider == "openai":
+            feedback = res['choices'][0]['message']['content']
+        else:
+            feedback = res['candidates'][0]['content']['parts'][0]['text']
+        if not feedback:
+            raise ValueError("empty answer from the AI provider")      # e.g. blocked by a content filter
+        return feedback, None, int((time.monotonic() - started) * 1000)
     except Exception as e:
-        detail = ""
-        if isinstance(e, urllib.error.HTTPError):
-            try:
-                detail = _provider_error_message(e.read().decode("utf-8", "replace"))
-            except Exception:
-                detail = ""
-        log_event("ai_error", provider=provider, model=config.get("model_name"),
-                  kind=type(e).__name__, code=getattr(e, "code", None),
-                  ms=int((time.monotonic() - started) * 1000), detail=detail or str(e))
-        failure = {'success': False, 'error': str(e)}
-        if _is_timeout(e):
-            failure['error_code'] = 'ai_timeout'      # lets the page show a clear message instead of the raw text
-        return failure
+        return None, e, int((time.monotonic() - started) * 1000)
+
+def _ai_error_detail(e):
+    detail = ""
+    if isinstance(e, urllib.error.HTTPError):
+        try:
+            detail = _provider_error_message(e.read().decode("utf-8", "replace"))
+        except Exception:
+            detail = ""
+    return detail or str(e)
+
+def _should_fallback(error):
+    """Use the backup provider when the main one is DOWN or refuses to serve (connection errors, 5xx, no credit,
+    rate limit, bad key, missing model...). Not for timeouts (the main one may just be slow and there is no time
+    left) and not for 400/413/422, where the request itself is wrong and the backup would refuse it too."""
+    if _is_timeout(error):
+        return False
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code not in (400, 413, 422)
+    return True
+
+def fallback_config(config):
+    """Settings of the backup provider, or None. A grader can set CONFIG["fallback"] = {...} (its own backup) or
+    False (none). Otherwise it is read from the environment file, so it is configured once for every grader:
+    AI_FALLBACK_PROVIDER (openai | google), AI_FALLBACK_API_KEY, AI_FALLBACK_MODEL and, for an OpenAI-compatible
+    server other than OpenAI itself, AI_FALLBACK_API_URL. AI_FALLBACK_TIMEOUT (seconds, default 120) is optional."""
+    fb = config.get("fallback")
+    if fb is False:
+        return None
+    if isinstance(fb, dict):
+        cfg = dict(fb)
+    else:
+        env = os.environ
+        cfg = {"provider": env.get("AI_FALLBACK_PROVIDER", ""), "api_key": env.get("AI_FALLBACK_API_KEY", ""),
+               "model_name": env.get("AI_FALLBACK_MODEL", ""), "api_url": env.get("AI_FALLBACK_API_URL", "")}
+        if env.get("AI_FALLBACK_TIMEOUT", "").isdigit():
+            cfg["api_timeout"] = int(env["AI_FALLBACK_TIMEOUT"])
+    if not (cfg.get("provider") and cfg.get("api_key") and cfg.get("model_name")):
+        return None
+    if not cfg.get("api_url"):
+        cfg.pop("api_url", None)                                   # OpenAI itself: its default address
+    cfg.setdefault("api_timeout", 120)
+    cfg["system_instructions"] = config["system_instructions"]     # the same instructions (and task) as the main call
+    return cfg
+
+def call_ai_api(student_input, config):
+    provider = config.get("provider", "openai").lower()
+    feedback, error, ms = _ai_attempt(student_input, config)
+    if error is None:
+        log_event("ai_ok", provider=provider, model=config.get("model_name"), ms=ms)
+        return {'success': True, 'feedback': feedback}
+
+    backup = fallback_config(config) if _should_fallback(error) else None
+    if backup:
+        # The main provider failed: say so (the health report and alerts need it) and try the backup.
+        err_code = getattr(error, "code", None)
+        log_event("ai_fallback", provider=provider, model=config.get("model_name"), kind=type(error).__name__,
+                  code=err_code, ms=ms, detail=_ai_error_detail(error),
+                  to=backup["provider"].lower() + "/" + str(backup["model_name"]))
+        provider, config, ms_total = backup["provider"].lower(), backup, ms
+        feedback, error, ms = _ai_attempt(student_input, backup)
+        if error is None:
+            log_event("ai_ok", provider=provider, model=backup.get("model_name"), ms=ms, fallback=1)
+            return {'success': True, 'feedback': feedback}
+
+    log_event("ai_error", provider=provider, model=config.get("model_name"), kind=type(error).__name__,
+              code=getattr(error, "code", None), ms=ms, detail=_ai_error_detail(error),
+              fallback=1 if backup else None)
+    failure = {'success': False, 'error': str(error)}
+    if _is_timeout(error):
+        failure['error_code'] = 'ai_timeout'          # lets the page show a clear message instead of the raw text
+    return failure
 
 def load_lti_session(session_token, config):
     """Reads the LTI session saved by lti-receiver.py and renews it. Returns (lti_params, found).

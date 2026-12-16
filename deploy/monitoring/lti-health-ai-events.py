@@ -9,7 +9,7 @@ aigrader.py writes one line per event to stderr, e.g.
 The web server keeps CGI stderr in its error log, so this script only reads the Nginx error
 log (current and rotated files). Student text is never part of an event.
 
-Events: ai_ok, ai_error, no_grade (model answered without a grade line), lms_grade_failed
+Events: ai_ok, ai_error, ai_fallback (main provider failed, backup tried), no_grade (model answered without a grade line), lms_grade_failed
 (grade could not be delivered to the LMS), session_missing, cgi_error.
 
 Usage:
@@ -128,6 +128,29 @@ def normalize_detail(text):
 MAX_ACTIVITY_ROWS = 40
 
 
+def print_causes(events, event_name, title):
+    causes = {}
+    for e in events:
+        if e["event"] != event_name:
+            continue
+        key = (e.get("kind", "?"), e.get("code", "-"), short(normalize_detail(e.get("detail", "")), 110))
+        item = causes.setdefault(key, {"n": 0, "first": e["_dt"], "last": e["_dt"]})
+        item["n"] += 1
+        item["first"] = min(item["first"], e["_dt"])
+        item["last"] = max(item["last"], e["_dt"])
+    if not causes:
+        return
+    print()
+    print(title)
+    print("-" * len(title))
+    for (kind, code, detail), item in sorted(causes.items(), key=lambda kv: -kv[1]["n"])[:8]:
+        span = item["first"].strftime("%m-%d %H:%M")
+        if item["last"] != item["first"]:
+            span += " .. " + item["last"].strftime("%m-%d %H:%M")
+        print(f"{item['n']:6d}  {kind} {code}  {detail}")
+        print(f"        {span}")
+
+
 def print_by_activity(events):
     """Corrections per LMS course and activity, with the evaluation (task) each activity used.
 
@@ -200,6 +223,9 @@ def cmd_report(args):
     calls = ok + err
     rate = (100.0 * err / calls) if calls else 0.0
     print(f"AI calls: {calls}   OK: {ok}   Provider errors: {err} ({rate:.1f} %)")
+    if counts["ai_fallback"]:
+        served = sum(1 for e in events if e["event"] == "ai_ok" and e.get("fallback") == "1")
+        print(f"Main provider failed, backup provider tried: {counts['ai_fallback']}   Answered by the backup: {served}")
     print(f"Answers without a grade line: {counts['no_grade']}")
     print(f"Grade not delivered to the LMS: {counts['lms_grade_failed']}")
     print(f"Session token without session file: {counts['session_missing']}")
@@ -233,25 +259,8 @@ def cmd_report(args):
             meaning = LMS_FAILURE_MEANING.get(reason.split(" [", 1)[0], "")
             print(f"{n:6d}  {reason}" + (f"  - {meaning}" if meaning else ""))
 
-    causes = {}
-    for e in events:
-        if e["event"] != "ai_error":
-            continue
-        key = (e.get("kind", "?"), e.get("code", "-"), short(normalize_detail(e.get("detail", "")), 110))
-        item = causes.setdefault(key, {"n": 0, "first": e["_dt"], "last": e["_dt"]})
-        item["n"] += 1
-        item["first"] = min(item["first"], e["_dt"])
-        item["last"] = max(item["last"], e["_dt"])
-    if causes:
-        print()
-        print("PROVIDER ERRORS BY CAUSE")
-        print("------------------------")
-        for (kind, code, detail), item in sorted(causes.items(), key=lambda kv: -kv[1]["n"])[:8]:
-            span = item["first"].strftime("%m-%d %H:%M")
-            if item["last"] != item["first"]:
-                span += " .. " + item["last"].strftime("%m-%d %H:%M")
-            print(f"{item['n']:6d}  {kind} {code}  {detail}")
-            print(f"        {span}")
+    print_causes(events, "ai_error", "PROVIDER ERRORS BY CAUSE")
+    print_causes(events, "ai_fallback", "MAIN PROVIDER FAILURES (the backup provider was tried)")
 
     by_script = defaultdict(Counter)
     for e in events:
@@ -304,10 +313,31 @@ def recent_events(error_log):
     for path in (error_log + ".1", error_log):
         for line in read_tail(path).splitlines():
             event = parse_event_line(line)
-            if event and event["event"] in ("ai_ok", "ai_error"):
+            if event and event["event"] in ("ai_ok", "ai_error", "ai_fallback"):
                 events.append(event)
     events.sort(key=lambda e: e["_dt"])
-    return events
+    return watch_stream(events)
+
+
+def watch_stream(events):
+    """The events the alerts reason about, with the backup provider taken into account.
+
+    A failure of the MAIN provider (event ai_fallback) counts as a failed call even if the backup then answered
+    the student: it still needs fixing. The calls made to the backup (fallback=1) are left out, so they neither hide
+    the failures nor count as the main provider answering again. `_recovered` says whether the backup served it.
+    """
+    stream, pending = [], None
+    for e in events:
+        if e["event"] == "ai_fallback":
+            pending = dict(e, event="ai_error", _recovered=False)
+            stream.append(pending)
+        elif e.get("fallback") == "1":
+            if pending is not None:
+                pending["_recovered"] = e["event"] == "ai_ok"
+                pending = None
+        else:
+            stream.append(e)
+    return stream
 
 
 def load_state(path):
@@ -392,12 +422,19 @@ def cmd_watch(args):
                         f"(first {last_n[0]['_dt']:%H:%M:%S}, last {last_n[-1]['_dt']:%H:%M:%S}).")
             subject = f"ALERT: LTI AI Grader - AI provider failing ({len(last_n)} consecutive errors)"
             impact = "Students currently get a server error instead of a correction."
+            if all(e.get("_recovered") for e in last_n):
+                subject = f"WARNING: LTI AI Grader - main AI provider down, backup provider serving ({len(last_n)} consecutive failures)"
+                impact = ("Students are being answered by the backup provider (grades may differ slightly). "
+                          "Fix or wait for the main provider.")
         else:
             evidence, failed, rule = recent, recent_fails, "rate"
             headline = (f"{len(recent_fails)} of the last {len(recent)} AI calls failed, with successes in between "
                         f"(from {recent[0]['_dt']:%H:%M:%S} to {recent[-1]['_dt']:%H:%M:%S}): the provider is failing intermittently.")
             subject = f"ALERT: LTI AI Grader - AI provider failing ({len(recent_fails)} of the last {len(recent)} calls)"
             impact = "Some students get a server error instead of a correction."
+            if all(e.get("_recovered") for e in recent_fails):
+                subject = f"WARNING: LTI AI Grader - main AI provider failing, backup provider serving ({len(recent_fails)} of the last {len(recent)} calls)"
+                impact = "The failed calls were answered by the backup provider (grades may differ slightly)."
         last_ok = next((e for e in reversed(events) if e["event"] == "ai_ok"), None)
         scripts = Counter(e.get("script", "?") for e in evidence)
         models = sorted({e.get("model", "?") for e in evidence})
@@ -421,7 +458,7 @@ def cmd_watch(args):
             "",
             impact,
             "Check the provider status and run, on the server:",
-            "  sudo grep 'event=ai_error' /var/log/nginx/error.log | tail -5",
+            "  sudo grep -E 'event=ai_(error|fallback)' /var/log/nginx/error.log | tail -5",
             "You will get one more message when the provider answers again.",
         ]
         body = "\n".join(lines) + "\n"
